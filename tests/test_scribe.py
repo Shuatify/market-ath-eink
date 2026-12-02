@@ -1,0 +1,83 @@
+import copy
+import json
+import tempfile
+import unittest
+from datetime import date, datetime, timedelta
+from pathlib import Path
+from unittest.mock import patch
+from zoneinfo import ZoneInfo
+from scribe.metrics import CATALOG, Series, combine, format_change, clean
+from scribe.sources import Store, parse_fred, parse_boc
+from scribe.layout import validate, blocks
+from scribe.__main__ import selected, demo_data, ath_data
+from scribe.render import render
+
+ROOT=Path(__file__).resolve().parent.parent
+TODAY=date(2026,12,1)
+
+class ScribeTests(unittest.TestCase):
+    def config(self): return json.loads((ROOT/'scribe/config.json').read_text())
+
+    def test_fred_csv_missing_invalid_and_units(self):
+        body='observation_date,BAMLH0A0HYM2\n2026-11-27,3.82\n2026-11-28,.\n2026-11-29,nan\n'
+        self.assertEqual(parse_fred(body,'BAMLH0A0HYM2'),{date(2026,11,27):3.82})
+        with tempfile.TemporaryDirectory() as d, patch('scribe.sources.request',return_value=body) as fetch:
+            store=Store(TODAY,d)
+            self.assertEqual(store.series('hy').last[1],382)
+            self.assertEqual(Store(TODAY,d).series('hy').last[1],382)
+            self.assertEqual(fetch.call_count,1)
+            fetch.side_effect=OSError('network down')
+            self.assertEqual(Store(TODAY,d,refresh=True).series('hy').warning,'CACHED')
+
+    def test_boc_and_spread_common_dates(self):
+        body='{"observations":[{"d":"2026-11-30","V39051":{"v":"2.65"}},{"d":"2026-12-01","V39051":{"v":""}}]}'
+        self.assertEqual(parse_boc(body,'V39051'),{date(2026,11,30):2.65})
+        d=TODAY; prev=d-timedelta(days=1)
+        a=Series({d:4.3,prev:4.2}); b=Series({prev:3.2},'CACHED')
+        s=combine(CATALOG['us_curve'],a,b)
+        self.assertEqual(s.last[0],prev); self.assertAlmostEqual(s.last[1],100); self.assertEqual(s.warning,'CACHED')
+
+    def test_change_uses_asof_not_future_or_old_data(self):
+        s=Series({TODAY:3.5,TODAY-timedelta(days=31):3.0,TODAY-timedelta(days=29):1.0})
+        self.assertEqual(format_change(s,CATALOG['us10'],30),'+50 bp')
+        self.assertIsNone(Series({TODAY:2,TODAY-timedelta(days=45):1}).change(30))
+
+    def test_layout_rejects_unknown_and_mixed_units(self):
+        c=self.config(); c['rows'][2]['blocks'][0]['metrics']=['us10','hy']
+        with self.assertRaises(ValueError): validate(c)
+        c=self.config(); c['rows'][1]['blocks'][0]['metrics']=['not_known']
+        with self.assertRaises(ValueError): validate(c)
+
+    def test_profiles_render_and_rectangles_do_not_overlap(self):
+        for p in [ROOT/'scribe/config.json',ROOT/'scribe/profiles/breadth.json']:
+            c=validate(json.loads(p.read_text())); ids,symbols=selected(c)
+            data,ath=demo_data(TODAY,ids,symbols); im=render(c,data,ath,True)
+            self.assertEqual((im.size,im.mode),((1860,2480),'L'))
+            boxes=[b for _,b in blocks(c)]
+            for i,(x,y,w,h) in enumerate(boxes):
+                self.assertTrue(0<=x<x+w<=1860 and 0<=y<y+h<=2480)
+                for xx,yy,ww,hh in boxes[i+1:]:
+                    self.assertTrue(x+w<=xx or xx+ww<=x or y+h<=yy or yy+hh<=y)
+
+    def test_missing_macro_data_renders(self):
+        c=self.config(); ids,symbols=selected(c); _,ath=demo_data(TODAY,ids,symbols)
+        im=render(c,{k:Series({},'UNAVAILABLE') for k in ids},ath)
+        self.assertEqual(im.size,(1860,2480))
+
+    def test_live_refuses_demo_and_stale_ath(self):
+        now=datetime(2026,12,1,16,tzinfo=ZoneInfo('America/New_York'))
+        with tempfile.TemporaryDirectory() as d:
+            f=Path(d)/'data.json'; f.write_text('{"demo":true,"cards":[]}')
+            with self.assertRaises(ValueError): ath_data({'VOO'},now,f)
+            f.write_text(json.dumps({'demo':False,'cards':[{'ticker':'VOO','price_time':'2026-11-01T16:00:00-05:00','change_pct':-5,'days_since_prior_ath':20}]}))
+            with self.assertRaises(ValueError): ath_data({'VOO'},now,f)
+
+    def test_breadth_csv_is_optional_and_validated(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.assertEqual(Store(TODAY,d).series('breadth_sp500').warning,'CSV REQUIRED')
+            p=Path(d)/'breadth_sp500.csv'; p.write_text('date,value\n2026-12-01,62\n')
+            self.assertEqual(Store(TODAY,d,csv_dir=d).series('breadth_sp500').last[1],62)
+            p.write_text('date,value\n2026-12-01,120\n')
+            self.assertEqual(Store(TODAY,d,csv_dir=d).series('breadth_sp500').warning,'CSV ERROR')
+
+if __name__=='__main__': unittest.main()
