@@ -30,12 +30,27 @@ class ScribeTests(unittest.TestCase):
             self.assertEqual(Store(TODAY,d,refresh=True).series('hy').warning,'CACHED')
 
     def test_boc_and_spread_common_dates(self):
-        body='{"observations":[{"d":"2026-11-30","V39051":{"v":"2.65"}},{"d":"2026-12-01","V39051":{"v":""}}]}'
-        self.assertEqual(parse_boc(body,'V39051'),{date(2026,11,30):2.65})
+        body='{"observations":[{"d":"2026-11-30","BD.CDN.2YR.DQ.YLD":{"v":"2.65"}},{"d":"2026-12-01","BD.CDN.2YR.DQ.YLD":{"v":""}}]}'
+        self.assertEqual(parse_boc(body,'BD.CDN.2YR.DQ.YLD'),{date(2026,11,30):2.65})
         d=TODAY; prev=d-timedelta(days=1)
         a=Series({d:4.3,prev:4.2}); b=Series({prev:3.2},'CACHED')
         s=combine(CATALOG['us_curve'],a,b)
         self.assertEqual(s.last[0],prev); self.assertAlmostEqual(s.last[1],100); self.assertEqual(s.warning,'CACHED')
+
+    def test_boc_benchmark_valet_series(self):
+        keys = {'ca2': 'BD.CDN.2YR.DQ.YLD',
+                'ca5': 'BD.CDN.5YR.DQ.YLD',
+                'ca10': 'BD.CDN.10YR.DQ.YLD'}
+        def response(url):
+            key = url.split('/observations/')[1].split('/json?')[0]
+            self.assertIn(key, keys.values())
+            return json.dumps({'observations': [{'d': TODAY.isoformat(), key: {'v': '3.25'}}]})
+        with tempfile.TemporaryDirectory() as d, patch('scribe.sources.request', side_effect=response) as fetch:
+            store = Store(TODAY, d)
+            for metric, key in keys.items():
+                self.assertEqual(CATALOG[metric].key, key)
+                self.assertEqual(store.series(metric).last, (TODAY, 3.25))
+            self.assertEqual(fetch.call_count, 3)
 
     def test_change_uses_asof_not_future_or_old_data(self):
         s=Series({TODAY:3.5,TODAY-timedelta(days=31):3.0,TODAY-timedelta(days=29):1.0})

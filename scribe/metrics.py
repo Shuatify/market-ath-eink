@@ -30,9 +30,9 @@ def derived(label, inputs, operation='difference', unit='bp', scale=100):
 
 CATALOG = {
     'boc': boc('BoC policy', 'V39079'),
-    'ca2': boc('CA 2Y', 'V39051'),
-    'ca5': boc('CA 5Y', 'V39053'),
-    'ca10': boc('CA 10Y', 'V39055'),
+    'ca2': boc('CA 2Y', 'BD.CDN.2YR.DQ.YLD'),
+    'ca5': boc('CA 5Y', 'BD.CDN.5YR.DQ.YLD'),
+    'ca10': boc('CA 10Y', 'BD.CDN.10YR.DQ.YLD'),
     'fed_low': fred('Fed lower', 'DFEDTARL'),
     'fed_high': fred('Fed upper', 'DFEDTARU'),
     'fed': derived('Fed midpoint', ('fed_low', 'fed_high'), 'mean', '%', 1),
