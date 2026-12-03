@@ -23,19 +23,19 @@ On a Linux host install DejaVu Sans (e.g. `fonts-dejavu-core`); on macOS the ren
 
 | View | Options | Example |
 | --- | --- | --- |
-| drawdown | symbols, columns, style (bar/number), bar_max | VOO, QQQ, SMH, QLD |
+| drawdown | symbols, columns, style (split/bar/number), bar_max | VOO, QQQ, SMH, QLD |
 | table | metrics | BoC, CA 2Y, CA 5Y |
-| chart | metrics (1–2 same-unit series), days, summary, shade_between | US 10Y and Real 10Y with breakeven summary |
+| chart | metrics (1–2 same-unit series), days, summary, shade_between, compact (single series) | US 10Y and Real 10Y with breakeven summary |
 | number | metrics | VIX, HY spread |
 | bar | percentage metrics, max | breadth above 200 DMA |
 
-Each row and each block can have a positive `weight`; change them to change space allocation. Remove blocks or move them to change position. `change_days` sets the calendar-day comparison period. `history_days` must cover all chart windows and change lookbacks. `cache_hours` defaults to six. `screen` fixes native size but allows margin and gap changes. `theme` controls fonts and common sizes. Text that cannot fit at minimum size fails rather than silently clipping. For drastic layouts you may need to rebalance weights. A profile can use only macro metrics and skip all Yahoo requests.
+Dates appear once in each block header (a range when observations differ); ATH shows the earliest quote time if quotes differ. [C] means cached fallback, [S] means stale or other warning; missing values remain N/A. The default split ATH view puts days on the right and removes the progress bar. Metric labels can be overridden per block using `labels`, for example `{"us10":"US 10Y"}`. The default VIX chart uses 365 days and compact mode. Each row and each block can have a positive `weight`; change them to change space allocation. Remove blocks or move them to change position. `change_days` sets the calendar-day comparison period. `history_days` must cover all chart windows and change lookbacks. `cache_hours` defaults to six. `screen` fixes native size but allows margin and gap changes. `theme` controls fonts and common sizes. Text that cannot fit at minimum size fails rather than silently clipping. For drastic layouts you may need to rebalance weights. A profile can use only macro metrics and skip all Yahoo requests.
 
 For example, to replace VIX with HY as a large number, set the corresponding block to `{"view":"number","title":"CREDIT STRESS","metrics":["hy"]}`. To show VIX history instead, use `{"view":"chart","title":"VIX","metrics":["vix"],"days":180}` and allocate enough height. For the full catalog see `metrics.py` (`CATALOG`); it contains 25 metric IDs, including optional IG, NFCI, CA10Y, US5Y/30Y, real5, Fed bounds, policy gaps and breadth. New derived metrics are declared by adding a catalog entry with its dependencies. The existing ATH semantics remain split-adjusted, dividend-unadjusted previous completed closing high; a positive number is a breakout relative to the previous reference, not a negative drawdown.
 
 ## Data sources and correctness
 
-* BoC Valet: V39079 (target overnight), V39051 (2Y), V39053 (5Y), V39055 (10Y). https://www.bankofcanada.ca/valet/docs
+* BoC Valet: V39079 (target overnight), BD.CDN.2YR.DQ.YLD (2Y), BD.CDN.5YR.DQ.YLD (5Y), BD.CDN.10YR.DQ.YLD (10Y). https://www.bankofcanada.ca/valet/docs
 * FRED CSV: DGS2, DGS5, DGS10, DGS30, DFII5, DFII10, DFEDTARL/DFEDTARU, VIXCLS, NFCI, BAMLH0A0HYM2, BAMLC0A0CM. https://fred.stlouisfed.org/ ; HY/IG spreads are ICE BofA OAS, converted from percentage points to basis points.
 * Fed policy shown as midpoint, not effective rate; lower and upper bounds can be displayed independently. Derived spreads use observations from the same date only. The 30D change compares the last observation to the latest observation on or before that observation minus 30 calendar days, within a bounded tolerance. Missing values are not interpolated. Charts do not bridge gaps over 14 days. No rates are fabricated in live mode.
 * Optional breadth profile requires externally calculated `breadth_sp500.csv` and `breadth_ndx.csv` in `--csv-dir`, each with `date,value` columns, percentage in [0,100]. Constituent retrieval and historical breadth calculation are not implemented; missing CSVs show N/A. Demo profile uses clearly marked synthetic values, not market data.

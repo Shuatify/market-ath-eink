@@ -1,7 +1,7 @@
 """Reusable Pillow views. All geometry is in native Scribe pixels."""
-from datetime import timedelta
+from datetime import datetime, timedelta
 from math import ceil, floor
-from pathlib import Path
+from zoneinfo import ZoneInfo
 from PIL import Image, ImageDraw, ImageFont
 from .layout import blocks, validate
 from .metrics import ATH_LABELS, CATALOG, format_value, format_change
@@ -44,11 +44,26 @@ class Canvas:
     def line(self, x1, y1, x2, y2, gray=190, width=3):
         self.d.line((x1, y1, x2, y2), fill=gray, width=width)
 
-    def header(self, box, title):
+    def header(self, box, title, meta=''):
         x,y,w,h = box
         self.line(x,y,x+w,y,17,4)
-        self.text(x,y+16,title,self.theme['title_size'],True,width=w)
+        meta_size = self.theme['meta_size']
+        meta_width = self.d.textlength(meta, font=self.font(meta_size)) if meta else 0
+        # Reserve a separate right-aligned date area; never overlap the title.
+        if meta:
+            while meta_width > w * .47 and meta_size > 27:
+                meta_size -= 1
+                meta_width = self.d.textlength(meta, font=self.font(meta_size))
+            self.text(x+w,y+19,meta,meta_size,gray=70,width=w*.48,right=True)
+        self.text(x,y+16,title,self.theme['title_size'],True,
+                  width=w-meta_width-24 if meta else w)
         return x,y+79,w,h-79
+
+    def label(self, b, k, spec, series):
+        label = b.get('labels', {}).get(k, spec.label)
+        if series.points and series.warning:
+            label += ' [C]' if 'CACHED' in series.warning else ' [S]'
+        return label
 
     def metric(self, k, data):
         s = data[k]
@@ -73,12 +88,25 @@ class Canvas:
             self.text(xx,yy,ATH_LABELS[k],42,True,width=cw)
             if not c:
                 self.text(xx,yy+60,'N/A',100,True,width=cw); continue
-            value=c['change_pct']; days=c['days_since_prior_ath']; stamp=c['price_time'][5:10]+' '+c['price_time'][11:16]+' ET'
-            self.text(xx,yy+53,f'{value:+.1f}%' if value>0 else f'{value:.1f}%',min(119,ch-100),True,width=cw)
+            value=c['change_pct']; days=c['days_since_prior_ath']
+            pct=f'{value:+.1f}%' if value>0 else f'{value:.1f}%'
+            style=b.get('style','bar')
+            if style == 'split':
+                # Two useful, independently aligned values instead of a decorative bar.
+                left_width=int(cw*.55)
+                right_width=cw-left_width-20
+                self.text(xx,yy+55,pct,min(119,ch-100),True,width=left_width)
+                self.text(xx+cw,yy+63,f'{days}d',min(91,ch-105),True,
+                          width=right_width,right=True)
+                self.text(xx+cw,yy+ch-45,'SINCE PRIOR ATH' if c['breakout'] else 'SINCE ATH',
+                          30,gray=70,width=right_width,right=True)
+                self.text(xx,yy+ch-45,c['quote_type'],29,gray=70,width=left_width)
+                continue
+            self.text(xx,yy+53,pct,min(119,ch-100),True,width=cw)
             label=f'{days}d since prior ATH' if c['breakout'] else f'{days}d since ATH'
             self.text(xx,yy+ch-64,label,34,width=cw)
-            self.text(xx,yy+ch-30,stamp+' / '+c['quote_type'],29,gray=70,width=cw)
-            if b.get('style','bar')=='bar':
+            self.text(xx,yy+ch-30,c['quote_type'],29,gray=70,width=cw)
+            if style=='bar':
                 bar_y=yy+ch-85
                 self.d.rectangle((xx,bar_y,xx+cw,bar_y+9),fill=220)
                 fill=int(cw*min(1,max(0,-value/b.get('bar_max',50))))
@@ -88,58 +116,65 @@ class Canvas:
         x,y,w,h=box; ids=b['metrics']; step=h//len(ids)
         if step<77: raise ValueError('Table row too short')
         for i,k in enumerate(ids):
-            s,d,v,spec=self.metric(k,data); yy=y+i*step
-            self.text(x,yy,spec.label,self.theme['label_size'],width=w*.43)
+            s,d,v,spec=self.metric(k,data); row_y=y+i*step
+            yy=row_y+max(0,(step-self.theme['value_size']-10)//2)
+            self.text(x,yy+10,self.label(b,k,spec,s),self.theme['label_size'],width=w*.43)
             self.text(x+w*.72,yy,format_value(v,spec.unit),self.theme['value_size'],True,width=w*.28,right=True)
             change=format_change(s,spec,self.config['change_days'])
             self.text(x+w,yy+12,change,34,gray=60,width=w*.26,right=True)
-            self.text(x,yy+48,self.stamp(s,d),29,gray=70,width=w*.42)
-            if i<len(ids)-1: self.line(x,yy+step-10,x+w,yy+step-10,215,2)
+            if i<len(ids)-1: self.line(x,row_y+step-3,x+w,row_y+step-3,215,2)
 
     def number(self,b,box,data,ath):
         x,y,w,h=box; step=h//len(b['metrics'])
         if step<155: raise ValueError('Number block too short')
         for i,k in enumerate(b['metrics']):
             s,d,v,spec=self.metric(k,data); yy=y+i*step
-            self.text(x,yy,spec.label,39,width=w)
+            self.text(x,yy,self.label(b,k,spec,s),39,width=w)
             self.text(x,yy+54,format_value(v,spec.unit),min(128,step-100),True,width=w)
             self.text(x,yy+step-68,f"{self.config['change_days']}D {format_change(s,spec,self.config['change_days'])}",34,width=w)
-            self.text(x,yy+step-30,self.stamp(s,d),29,gray=70,width=w)
 
     def bar(self,b,box,data,ath):
         x,y,w,h=box; step=h//len(b['metrics'])
         if step<120: raise ValueError('Bar block too short')
         for i,k in enumerate(b['metrics']):
             s,d,v,spec=self.metric(k,data); yy=y+i*step
-            self.text(x,yy,spec.label,39,width=w*.68)
+            self.text(x,yy,self.label(b,k,spec,s),39,width=w*.68)
             self.text(x+w,yy,format_value(v,spec.unit),55,True,width=w*.31,right=True)
             by=yy+65; self.d.rectangle((x,by,x+w,by+15),fill=220)
             if v is not None:
                 self.d.rectangle((x,by,x+int(w*max(0,min(1,v/b.get('max',100)))),by+15),fill=30)
-            self.text(x,yy+88,self.stamp(s,d),29,gray=70,width=w)
 
     def chart(self,b,box,data,ath):
         x,y,w,h=box; ids=b['metrics']; summary=b.get('summary',[]); unit=CATALOG[ids[0]].unit
         n=len(ids)+len(summary); cell=w//n
-        for i,k in enumerate(ids+summary):
-            s,d,v,spec=self.metric(k,data); xx=x+i*cell
-            self.text(xx,y,spec.label,34,width=cell-10)
-            self.text(xx,y+43,format_value(v,spec.unit),65,True,width=cell-10)
-            self.text(xx,y+116,self.stamp(s,d),28,gray=70,width=cell-10)
-            if i<len(ids):
-                if i==0: self.line(xx,y+158,xx+65,y+158,20,6)
-                else:
-                    for j in range(0,65,23): self.line(xx+j,y+158,xx+j+12,y+158,90,5)
+        compact=b.get('compact',False)
+        if compact:
+            k=ids[0]
+            s,d,v,spec=self.metric(k,data)
+            self.text(x,y,format_value(v,spec.unit),87,True,width=w*.55)
+            change=format_change(s,spec,self.config['change_days'])
+            status=' [C]' if 'CACHED' in s.warning else (' [S]' if s.warning and s.points else '')
+            self.text(x+w,y+25,f"{self.config['change_days']}D {change}{status}",
+                      34,gray=60,width=w*.42,right=True)
+        else:
+            for i,k in enumerate(ids+summary):
+                s,d,v,spec=self.metric(k,data); xx=x+i*cell
+                self.text(xx,y,self.label(b,k,spec,s),34,width=cell-10)
+                self.text(xx,y+43,format_value(v,spec.unit),65,True,width=cell-10)
+                if i<len(ids):
+                    if i==0: self.line(xx,y+124,xx+65,y+124,20,6)
+                    else:
+                        for j in range(0,65,23): self.line(xx+j,y+124,xx+j+12,y+124,90,5)
         all_dates=[d for k in ids for d in data[k].points]
         if not all_dates:
-            self.text(x,y+205,'NO OBSERVATIONS',40,True,width=w); return
+            self.text(x,y+(115 if compact else 155),'NO OBSERVATIONS',40,True,width=w); return
         end=max(all_dates); start=end-timedelta(days=b.get('days',365))
         histories=[[(d,v) for d,v in sorted(data[k].points.items()) if start<=d<=end] for k in ids]
         values=[v for series in histories for _,v in series]
         if not values: return
         lo,hi=min(values),max(values); span=max(hi-lo,1 if unit=='bp' else .25)
         lo-=span*.12; hi+=span*.12
-        left=x+106; right=x+w-10; top=y+190; bottom=y+h-62
+        left=x+106; right=x+w-10; top=y+(118 if compact else 154); bottom=y+h-62
         if bottom-top<120 or right-left<160: raise ValueError('Chart plot too small')
         def point(d,v): return (left+(d-start).days/(end-start).days*(right-left),bottom-(v-lo)/(hi-lo)*(bottom-top))
         for j in range(4):
@@ -165,13 +200,33 @@ class Canvas:
             self.text(max(left,min(right-tw,xx-tw/2)),bottom+17,label,29,gray=70)
 
 
+def header_meta(b, data, ath):
+    """Show observation dates once per block; mixed dates are explicitly a range."""
+    if b['view'] == 'drawdown':
+        stamps = [datetime.fromisoformat(ath[k]['price_time']).astimezone(
+            ZoneInfo('America/New_York')) for k in b['symbols'] if k in ath]
+        if not stamps:
+            return 'NO DATA'
+        prefix = 'EARLIEST ' if len(set(stamps)) > 1 else ''
+        return prefix + min(stamps).strftime('%Y-%m-%d %H:%M ET')
+    ids = b['metrics'] + b.get('summary', [])
+    dates = sorted({data[k].last[0] for k in ids if data[k].last[0] is not None})
+    if not dates:
+        return 'NO DATA'
+    if len(dates) == 1:
+        return dates[0].strftime('%Y-%m-%d')
+    if dates[0].year != dates[-1].year:
+        return f'{dates[0]:%y-%m-%d}–{dates[-1]:%y-%m-%d}'
+    return f'{dates[0]:%m-%d}–{dates[-1]:%m-%d}'
+
+
 def render(config, data, ath, demo=False):
     validate(config); c=Canvas(config)
     for b,box in blocks(config):
         title=b['title']
         if b['view']=='table': title+=f" / {config['change_days']}D Δ"
         if demo and b['view']=='drawdown': title+=' / DEMO'
-        getattr(c,b['view'])(b,c.header(box,title),data,ath)
+        getattr(c,b['view'])(b,c.header(box,title,header_meta(b,data,ath)),data,ath)
     if demo:
         # Dedicated mark even for layouts without an ATH block.
         c.text(1794,20,'DEMO / SYNTHETIC DATA',30,True,right=True,width=1100)

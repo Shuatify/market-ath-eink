@@ -1,24 +1,113 @@
 {
-  "screen": {"width": 1860, "height": 2480, "margin": 66, "gap": 42},
-  "theme": {"regular_font": "", "bold_font": "", "title_size": 39, "label_size": 42, "value_size": 65, "meta_size": 34},
+  "screen": {
+    "width": 1860,
+    "height": 2480,
+    "margin": 66,
+    "gap": 42
+  },
+  "theme": {
+    "regular_font": "",
+    "bold_font": "",
+    "title_size": 39,
+    "label_size": 42,
+    "value_size": 65,
+    "meta_size": 34
+  },
   "change_days": 30,
   "history_days": 400,
   "cache_hours": 6,
   "rows": [
-    {"weight": 28, "blocks": [
-      {"view": "drawdown", "title": "MARKET / PRIOR CLOSING ATH", "symbols": ["VOO", "QQQ", "SMH", "QLD"], "columns": 2, "style": "bar", "bar_max": 50}
-    ]},
-    {"weight": 20, "blocks": [
-      {"view": "table", "title": "CANADA / RATES", "metrics": ["boc", "ca2", "ca5"]},
-      {"view": "table", "title": "US / RATES", "metrics": ["fed", "us2", "us10", "real10"]}
-    ]},
-    {"weight": 32, "blocks": [
-      {"view": "chart", "title": "US 10Y / NOMINAL & REAL", "metrics": ["us10", "real10"], "summary": ["breakeven10"], "days": 365, "shade_between": true},
-      {"view": "chart", "title": "HY CREDIT SPREAD / OAS", "metrics": ["hy"], "days": 365}
-    ]},
-    {"weight": 20, "blocks": [
-      {"view": "table", "title": "MACRO SPREADS", "metrics": ["us_curve", "ca_curve", "cross_curve"], "weight": 2},
-      {"view": "number", "title": "EQUITY VOLATILITY", "metrics": ["vix"], "weight": 1}
-    ]}
+    {
+      "weight": 26,
+      "blocks": [
+        {
+          "view": "drawdown",
+          "title": "MARKET / PRIOR CLOSING ATH",
+          "symbols": [
+            "VOO",
+            "QQQ",
+            "SMH",
+            "QLD"
+          ],
+          "columns": 2,
+          "style": "split"
+        }
+      ]
+    },
+    {
+      "weight": 18,
+      "blocks": [
+        {
+          "view": "table",
+          "title": "CANADA / RATES",
+          "metrics": [
+            "boc",
+            "ca2",
+            "ca5"
+          ]
+        },
+        {
+          "view": "table",
+          "title": "US / RATES",
+          "metrics": [
+            "fed",
+            "us2",
+            "us10"
+          ],
+          "labels": {
+            "us10": "US 10Y"
+          }
+        }
+      ]
+    },
+    {
+      "weight": 30,
+      "blocks": [
+        {
+          "view": "chart",
+          "title": "US 10Y / NOMINAL & REAL",
+          "metrics": [
+            "us10",
+            "real10"
+          ],
+          "summary": [
+            "breakeven10"
+          ],
+          "days": 365,
+          "shade_between": true
+        },
+        {
+          "view": "chart",
+          "title": "HY CREDIT SPREAD / OAS",
+          "metrics": [
+            "hy"
+          ],
+          "days": 365
+        }
+      ]
+    },
+    {
+      "weight": 26,
+      "blocks": [
+        {
+          "view": "table",
+          "title": "MACRO SPREADS",
+          "metrics": [
+            "us_curve",
+            "ca_curve",
+            "cross_curve"
+          ]
+        },
+        {
+          "view": "chart",
+          "title": "EQUITY VOLATILITY",
+          "metrics": [
+            "vix"
+          ],
+          "days": 365,
+          "compact": true
+        }
+      ]
+    }
   ]
 }

@@ -18,7 +18,7 @@
   "cache_hours": 6,
   "rows": [
     {
-      "weight": 28,
+      "weight": 26,
       "blocks": [
         {
           "view": "drawdown",
@@ -30,13 +30,12 @@
             "QLD"
           ],
           "columns": 2,
-          "style": "number",
-          "bar_max": 50
+          "style": "split"
         }
       ]
     },
     {
-      "weight": 20,
+      "weight": 18,
       "blocks": [
         {
           "view": "table",
@@ -53,14 +52,16 @@
           "metrics": [
             "fed",
             "us2",
-            "us10",
-            "real10"
-          ]
+            "us10"
+          ],
+          "labels": {
+            "us10": "US 10Y"
+          }
         }
       ]
     },
     {
-      "weight": 32,
+      "weight": 30,
       "blocks": [
         {
           "view": "chart",
@@ -86,7 +87,7 @@
       ]
     },
     {
-      "weight": 20,
+      "weight": 26,
       "blocks": [
         {
           "view": "number",
@@ -101,8 +102,7 @@
           "metrics": [
             "breadth_sp500",
             "breadth_ndx"
-          ],
-          "weight": 2
+          ]
         }
       ]
     }

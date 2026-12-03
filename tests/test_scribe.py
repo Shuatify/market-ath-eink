@@ -10,7 +10,7 @@ from scribe.metrics import CATALOG, Series, combine, format_change, clean
 from scribe.sources import Store, parse_fred, parse_boc
 from scribe.layout import validate, blocks
 from scribe.__main__ import selected, demo_data, ath_data
-from scribe.render import render
+from scribe.render import render, header_meta
 
 ROOT=Path(__file__).resolve().parent.parent
 TODAY=date(2026,12,1)
@@ -73,6 +73,26 @@ class ScribeTests(unittest.TestCase):
                 self.assertTrue(0<=x<x+w<=1860 and 0<=y<y+h<=2480)
                 for xx,yy,ww,hh in boxes[i+1:]:
                     self.assertTrue(x+w<=xx or xx+ww<=x or y+h<=yy or yy+hh<=y)
+
+    def test_default_revised_layout(self):
+        c=validate(self.config())
+        self.assertEqual(c['rows'][0]['blocks'][0]['style'], 'split')
+        self.assertEqual(c['rows'][1]['blocks'][1]['metrics'], ['fed','us2','us10'])
+        self.assertEqual(c['rows'][3]['blocks'][1]['view'], 'chart')
+        self.assertTrue(c['rows'][3]['blocks'][1]['compact'])
+        geometry=list(blocks(c))
+        self.assertEqual(geometry[-2][1][2],geometry[-1][1][2])
+
+    def test_header_dates_single_range_and_earliest(self):
+        d=TODAY; prev=d-timedelta(days=1)
+        b={'view':'table','metrics':['ca2','ca5']}
+        self.assertEqual(header_meta(b,{'ca2':Series({d:3}),'ca5':Series({d:4})},{}),'2026-12-01')
+        self.assertEqual(header_meta(b,{'ca2':Series({d:3}),'ca5':Series({prev:4})},{}),'11-30–12-01')
+        self.assertEqual(header_meta(b,{'ca2':Series({}),'ca5':Series({})},{}),'NO DATA')
+        b={'view':'drawdown','symbols':['VOO','QQQ']}
+        ath={'VOO':{'price_time':'2026-12-01T16:00:00-05:00'},
+             'QQQ':{'price_time':'2026-12-01T15:55:00-05:00'}}
+        self.assertEqual(header_meta(b,{},ath),'EARLIEST 2026-12-01 15:55 ET')
 
     def test_missing_macro_data_renders(self):
         c=self.config(); ids,symbols=selected(c); _,ath=demo_data(TODAY,ids,symbols)

@@ -28,9 +28,14 @@ def validate(config):
                 raise ValueError(f'Invalid identifiers: {ids}')
             if any(k not in CATALOG for k in b.get('summary', [])):
                 raise ValueError('Unknown summary metric')
-            if view == 'drawdown' and (not 1 <= b.get('columns', 2) <= 4 or b.get('bar_max', 50) <= 0 or b.get('style', 'bar') not in ('bar', 'number')):
+            if view == 'drawdown' and (not 1 <= b.get('columns', 2) <= 4 or b.get('bar_max', 50) <= 0 or b.get('style', 'bar') not in ('bar', 'number', 'split')):
                 raise ValueError('Invalid drawdown settings')
+            labels = b.get('labels', {})
+            if not isinstance(labels, dict) or any(k not in ids + b.get('summary', []) or not isinstance(v, str) or not v.strip() for k,v in labels.items()):
+                raise ValueError('Invalid label overrides')
             if view == 'chart':
+                if b.get('compact') and (len(ids) != 1 or b.get('summary')):
+                    raise ValueError('Compact chart requires one series and no summary')
                 if len(ids) > 2 or len({CATALOG[k].unit for k in ids}) != 1:
                     raise ValueError('Chart requires one or two series of matching units')
                 if not 7 <= b.get('days', 365) <= config['history_days']:
