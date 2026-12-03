@@ -70,6 +70,30 @@ class Series:
         d = max(self.points)
         return d, self.points[d]
 
+    def percentile(self, years):
+        """Empirical CDF over calendar years ending at the latest observation.
+
+        Include ties and the latest observation. Require near-full coverage
+        for a daily series; holidays and a small boundary gap are allowed.
+        """
+        end, value = self.last
+        if end is None:
+            return None
+        try:
+            start = end.replace(year=end.year-years)
+        except ValueError:  # Feb 29 in a non-leap year
+            start = end.replace(year=end.year-years, day=28)
+        dates = sorted(d for d in self.points if start <= d <= end)
+        if not dates or (dates[0]-start).days > 14:
+            return None
+        if any((b-a).days > 14 for a,b in zip(dates,dates[1:])):
+            return None
+        weekdays = sum((start+timedelta(days=i)).weekday() < 5
+                       for i in range((end-start).days+1))
+        if len(dates) < weekdays * .85:
+            return None
+        return 100 * sum(self.points[d] <= value for d in dates) / len(dates)
+
     def change(self, days, tolerance=7):
         d, v = self.last
         if d is None:

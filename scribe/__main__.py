@@ -24,7 +24,7 @@ def selected(config):
     return metrics,symbols
 
 
-def demo_data(today, ids, symbols):
+def demo_data(today, ids, symbols, history_days=1098):
     bases={'boc':2.25,'ca2':2.65,'ca5':3.1,'ca10':3.4,'fed_low':3.5,'fed_high':3.75,'us2':3.62,'us10':4.28,'real10':1.94,'hy':382,'vix':22.4,'breadth_sp500':62,'breadth_ndx':45,'nfci':-.4,'ig':90}
     data={}
     def get(k):
@@ -35,7 +35,7 @@ def demo_data(today, ids, symbols):
                 base=bases.get(k,3.0); amplitude=55 if spec.unit=='bp' else (5 if k=='vix' else .25)
                 if k.startswith('breadth'): amplitude=10
                 if k in ('boc','fed_low','fed_high'): amplitude=0
-                data[k]=Series({today-timedelta(days=i):base+amplitude*(math.sin(i/23)+.4*math.sin(i/7)) for i in range(440) if (today-timedelta(days=i)).weekday()<5 or i==0})
+                data[k]=Series({today-timedelta(days=i):base+amplitude*(math.sin(i/23)+.4*math.sin(i/7)) for i in range(history_days+40) if (today-timedelta(days=i)).weekday()<5 or i==0})
         return data[k]
     for k in ids: get(k)
     ath={k:{'change_pct':v,'days_since_prior_ath':n,'breakout':v>0,'price_time':today.isoformat()+'T14:15:00-05:00','quote_type':'5M BAR'} for k,v,n in [('VOO',-3.2,18),('QQQ',-7.8,42),('SMH',-12.6,56),('QLD',-15.4,42)] if k in symbols}
@@ -78,7 +78,7 @@ def main():
     args=p.parse_args(); logging.basicConfig(level=logging.INFO)
     config=validate(json.loads(args.config.read_text())); ids,symbols=selected(config)
     now=datetime.now(ET)
-    if args.demo: data,ath=demo_data(date(2026,12,1),ids,symbols)
+    if args.demo: data,ath=demo_data(date(2026,12,1),ids,symbols,config['history_days'])
     else:
         ath=ath_data(symbols,now,args.ath_json)
         store=Store(now.date(),args.cache,config['history_days'],config['cache_hours'],args.csv_dir,args.refresh)

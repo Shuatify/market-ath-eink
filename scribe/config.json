@@ -14,7 +14,7 @@
     "meta_size": 34
   },
   "change_days": 30,
-  "history_days": 400,
+  "history_days": 1098,
   "cache_hours": 6,
   "rows": [
     {
@@ -82,7 +82,8 @@
           "metrics": [
             "hy"
           ],
-          "days": 365
+          "days": 365,
+          "percentile_years": 3
         }
       ]
     },

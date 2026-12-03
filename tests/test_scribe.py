@@ -10,7 +10,7 @@ from scribe.metrics import CATALOG, Series, combine, format_change, clean
 from scribe.sources import Store, parse_fred, parse_boc
 from scribe.layout import validate, blocks
 from scribe.__main__ import selected, demo_data, ath_data
-from scribe.render import render, header_meta
+from scribe.render import Canvas, render, header_meta
 
 ROOT=Path(__file__).resolve().parent.parent
 TODAY=date(2026,12,1)
@@ -111,6 +111,45 @@ class ScribeTests(unittest.TestCase):
         b['row_dividers'] = False
         im = render(c, data, ath)
         self.assertEqual(im.getpixel((x + cw // 2, divider_y)), 255)
+
+    def test_historical_percentile_coverage_ties_and_window(self):
+        end=date(2026,12,1)
+        start=end.replace(year=2023)
+        points={start+timedelta(days=i):300
+                for i in range((end-start).days+1)
+                if (start+timedelta(days=i)).weekday()<5}
+        self.assertEqual(Series(points).percentile(3),100)
+        points[end]=200
+        self.assertAlmostEqual(Series(points).percentile(3),100/len(points))
+        points[start-timedelta(days=1)]=100
+        self.assertAlmostEqual(Series(points).percentile(3),100/(len(points)-1))
+        self.assertIsNone(Series(points).percentile(10))
+        short={d:v for d,v in points.items() if d>=end-timedelta(days=365)}
+        self.assertIsNone(Series(short).percentile(3))
+        gap={d:v for d,v in points.items()
+             if not date(2024,5,1)<=d<=date(2024,6,1)}
+        self.assertIsNone(Series(gap).percentile(3))
+
+    def test_percentile_config_and_display(self):
+        c=validate(self.config())
+        block=c['rows'][2]['blocks'][1]
+        self.assertEqual(block['percentile_years'],3)
+        self.assertEqual(block['days'],365)
+        ids,symbols=selected(c)
+        data,ath=demo_data(TODAY,ids,symbols,c['history_days'])
+        self.assertIsNotNone(data['hy'].percentile(3))
+        with patch.object(Canvas,'text',autospec=True) as draw:
+            render(c,data,ath)
+            labels=[call.args[3] for call in draw.call_args_list]
+            self.assertIn('3Y PERCENTILE',labels)
+            self.assertIn(f"{data['hy'].percentile(3):.0f}%",labels)
+            call=next(call for call in draw.call_args_list if call.args[3]=='3Y PERCENTILE')
+            self.assertTrue(call.kwargs['right'])
+        c['history_days']=400
+        with self.assertRaises(ValueError): validate(c)
+        c['history_days']=1098
+        block['compact']=True
+        with self.assertRaises(ValueError): validate(c)
 
     def test_missing_macro_data_renders(self):
         c=self.config(); ids,symbols=selected(c); _,ath=demo_data(TODAY,ids,symbols)

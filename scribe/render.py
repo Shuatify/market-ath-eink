@@ -156,7 +156,8 @@ class Canvas:
 
     def chart(self,b,box,data,ath):
         x,y,w,h=box; ids=b['metrics']; summary=b.get('summary',[]); unit=CATALOG[ids[0]].unit
-        n=len(ids)+len(summary); cell=w//n
+        percentile_years=b.get('percentile_years')
+        n=len(ids)+len(summary)+int(percentile_years is not None); cell=w//n
         compact=b.get('compact',False)
         if compact:
             k=ids[0]
@@ -175,6 +176,12 @@ class Canvas:
                     if i==0: self.line(xx,y+124,xx+65,y+124,20,6)
                     else:
                         for j in range(0,65,23): self.line(xx+j,y+124,xx+j+12,y+124,90,5)
+        if percentile_years is not None:
+            rank=data[ids[0]].percentile(percentile_years)
+            self.text(x+w,y,f'{percentile_years}Y PERCENTILE',34,
+                      width=cell-10,right=True)
+            self.text(x+w,y+43,'N/A' if rank is None else f'{rank:.0f}%',
+                      65,True,width=cell-10,right=True)
         all_dates=[d for k in ids for d in data[k].points]
         if not all_dates:
             self.text(x,y+(115 if compact else 155),'NO OBSERVATIONS',40,True,width=w); return
