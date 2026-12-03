@@ -9,7 +9,8 @@ from zoneinfo import ZoneInfo
 from scribe.metrics import CATALOG, Series, combine, format_change, clean
 from scribe.sources import Store, parse_fred, parse_boc
 from scribe.layout import validate, blocks
-from scribe.__main__ import demo_data, ath_data
+from scribe.__main__ import demo_data
+from scribe.ath import ath_data, validate_cards
 from scribe.planning import plan
 from scribe.render import Canvas, render, header_meta
 
@@ -249,6 +250,30 @@ class ScribeTests(unittest.TestCase):
             with self.assertRaises(ValueError): ath_data({'VOO'},now,f)
             f.write_text(json.dumps({'demo':False,'cards':[{'ticker':'VOO','price_time':'2026-11-01T16:00:00-05:00','change_pct':-5,'days_since_prior_ath':20}]}))
             with self.assertRaises(ValueError): ath_data({'VOO'},now,f)
+
+    def test_ath_session_freshness_and_early_close(self):
+        et=ZoneInfo('America/New_York')
+        def check(now, stamp, kind='DAILY CLOSE'):
+            card={'price_time':stamp,'quote_type':kind,'change_pct':-5,
+                  'days_since_prior_ath':20,'breakout':False}
+            return validate_cards({'VOO':card},{'VOO'},datetime.fromisoformat(now).astimezone(et))
+        # Thursday Thanksgiving: Wednesday close remains current.
+        check('2026-11-26T12:00:00-05:00','2026-11-25T16:00:00-05:00')
+        # Friday early close is 13:00, including the legacy E1001 16:00 stamp.
+        result=check('2026-11-27T13:40:00-05:00','2026-11-27T16:00:00-05:00')
+        self.assertEqual(result['VOO']['price_time'],'2026-11-27T13:00:00-05:00')
+        check('2026-11-29T12:00:00-05:00','2026-11-27T13:00:00-05:00')
+        check('2026-11-30T09:40:00-05:00','2026-11-27T13:00:00-05:00','PRIOR CLOSE')
+        with self.assertRaises(ValueError):
+            check('2026-11-30T11:00:00-05:00','2026-11-27T13:00:00-05:00')
+        check('2026-11-30T11:00:00-05:00','2026-11-30T10:45:00-05:00','5M BAR')
+        with self.assertRaises(ValueError):
+            check('2026-11-30T12:00:00-05:00','2026-11-30T10:45:00-05:00','5M BAR')
+        with self.assertRaises(ValueError):
+            check('2026-11-30T15:00:00-05:00','2026-11-30T16:00:00-05:00')
+        check('2026-11-30T17:00:00-05:00','2026-11-30T15:55:00-05:00','5M BAR')
+        with self.assertRaises(ValueError):
+            check('2026-11-30T17:00:00-05:00','2026-11-30T14:00:00-05:00','5M BAR')
 
     def test_breadth_csv_is_optional_and_validated(self):
         with tempfile.TemporaryDirectory() as d:

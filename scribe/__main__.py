@@ -7,6 +7,7 @@ import math
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
+from .ath import ath_data
 from .layout import validate
 from .metrics import CATALOG, Series, combine
 from .planning import plan, HISTORY_BUFFER_DAYS
@@ -33,30 +34,6 @@ def demo_data(today, requirements, symbols):
     for k in requirements: get(k)
     ath={k:{'change_pct':v,'days_since_prior_ath':n,'breakout':v>0,'price_time':today.isoformat()+'T14:15:00-05:00','quote_type':'5M BAR'} for k,v,n in [('VOO',-3.2,18),('QQQ',-7.8,42),('SMH',-12.6,56),('QLD',-15.4,42)] if k in symbols}
     return data,ath
-
-
-def ath_data(symbols, now, file=None):
-    if not symbols: return {}
-    if file:
-        payload=json.loads(Path(file).read_text())
-        if payload.get('demo') is not False: raise ValueError('Live render refuses demo ATH JSON')
-        cards={c['ticker']:c for c in payload['cards'] if c['ticker'] in symbols}
-        if not symbols<=cards.keys(): raise ValueError('ATH JSON missing configured symbols')
-        for c in cards.values():
-            dt=datetime.fromisoformat(c['price_time'])
-            if dt.tzinfo is None or dt>now or (now.date()-dt.astimezone(ET).date()).days>7:
-                raise ValueError('ATH source timestamp invalid or stale')
-            if not math.isfinite(c['change_pct']) or c['days_since_prior_ath']<0:
-                raise ValueError('Invalid ATH values')
-        return cards
-    # Import existing implementation only for live direct market fetches.
-    from build import get_data, SYMBOLS
-    cards={}
-    for k,label in SYMBOLS:
-        if k not in symbols: continue
-        c=get_data(k,label,now)
-        cards[k]={'change_pct':c.change,'days_since_prior_ath':c.days,'breakout':c.is_breakout,'price_time':c.price_time.isoformat(),'quote_type':c.kind}
-    return cards
 
 
 def main():
