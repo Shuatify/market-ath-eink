@@ -9,7 +9,8 @@ from zoneinfo import ZoneInfo
 from scribe.metrics import CATALOG, Series, combine, format_change, clean
 from scribe.sources import Store, parse_fred, parse_boc
 from scribe.layout import validate, blocks
-from scribe.__main__ import selected, demo_data, ath_data
+from scribe.__main__ import demo_data, ath_data
+from scribe.planning import plan
 from scribe.render import Canvas, render, header_meta
 
 ROOT=Path(__file__).resolve().parent.parent
@@ -22,12 +23,12 @@ class ScribeTests(unittest.TestCase):
         body='observation_date,BAMLH0A0HYM2\n2026-11-27,3.82\n2026-11-28,.\n2026-11-29,nan\n'
         self.assertEqual(parse_fred(body,'BAMLH0A0HYM2'),{date(2026,11,27):3.82})
         with tempfile.TemporaryDirectory() as d, patch('scribe.sources.request',return_value=body) as fetch:
-            store=Store(TODAY,d)
+            store=Store(TODAY,d,{'hy':365})
             self.assertEqual(store.series('hy').last[1],382)
-            self.assertEqual(Store(TODAY,d).series('hy').last[1],382)
+            self.assertEqual(Store(TODAY,d,{'hy':365}).series('hy').last[1],382)
             self.assertEqual(fetch.call_count,1)
             fetch.side_effect=OSError('network down')
-            self.assertEqual(Store(TODAY,d,refresh=True).series('hy').warning,'CACHED')
+            self.assertEqual(Store(TODAY,d,{'hy':365},refresh=True).series('hy').warning,'CACHED')
 
     def test_boc_and_spread_common_dates(self):
         body='{"observations":[{"d":"2026-11-30","BD.CDN.2YR.DQ.YLD":{"v":"2.65"}},{"d":"2026-12-01","BD.CDN.2YR.DQ.YLD":{"v":""}}]}'
@@ -46,7 +47,7 @@ class ScribeTests(unittest.TestCase):
             self.assertIn(key, keys.values())
             return json.dumps({'observations': [{'d': TODAY.isoformat(), key: {'v': '3.25'}}]})
         with tempfile.TemporaryDirectory() as d, patch('scribe.sources.request', side_effect=response) as fetch:
-            store = Store(TODAY, d)
+            store = Store(TODAY, d, dict.fromkeys(keys,30))
             for metric, key in keys.items():
                 self.assertEqual(CATALOG[metric].key, key)
                 self.assertEqual(store.series(metric).last, (TODAY, 3.25))
@@ -65,7 +66,7 @@ class ScribeTests(unittest.TestCase):
 
     def test_profiles_render_and_rectangles_do_not_overlap(self):
         for p in [ROOT/'scribe/config.json',ROOT/'scribe/profiles/breadth.json']:
-            c=validate(json.loads(p.read_text())); ids,symbols=selected(c)
+            c=validate(json.loads(p.read_text())); ids,symbols=plan(c)
             data,ath=demo_data(TODAY,ids,symbols); im=render(c,data,ath,True)
             self.assertEqual((im.size,im.mode),((1860,2480),'L'))
             boxes=[b for _,b in blocks(c)]
@@ -98,7 +99,7 @@ class ScribeTests(unittest.TestCase):
 
     def test_ath_row_dividers_leave_column_gutter_clear(self):
         c = validate(self.config())
-        ids, symbols = selected(c)
+        ids, symbols = plan(c)
         data, ath = demo_data(TODAY, ids, symbols)
         b, (x, y, w, h) = next(iter(blocks(c)))
         self.assertEqual(b['columns'], 2)
@@ -137,8 +138,8 @@ class ScribeTests(unittest.TestCase):
         block=c['rows'][2]['blocks'][1]
         self.assertEqual(block['percentile_years'],3)
         self.assertEqual(block['days'],365)
-        ids,symbols=selected(c)
-        data,ath=demo_data(TODAY,ids,symbols,c['history_days'])
+        ids,symbols=plan(c)
+        data,ath=demo_data(TODAY,ids,symbols)
         self.assertIsNotNone(data['hy'].percentile(3))
         with patch.object(Canvas,'text',autospec=True) as draw:
             render(c,data,ath)
@@ -147,20 +148,15 @@ class ScribeTests(unittest.TestCase):
             self.assertIn(f"{data['hy'].percentile(3):.0f}%",labels)
             call=next(call for call in draw.call_args_list if call.args[3]=='3Y PERCENTILE')
             self.assertTrue(call.kwargs['right'])
-        c['history_days']=400
-        with self.assertRaises(ValueError): validate(c)
-        c['history_days']=1829
-        with self.assertRaises(ValueError): validate(c)
-        c['history_days']=1830
         block['compact']=True
-        validate(c)
+        with self.assertRaises(ValueError): validate(c)
 
     def test_hy_and_vix_percentile_use_identical_summary_style(self):
         c=validate(self.config())
         hy=c['rows'][2]['blocks'][1]
         vix=c['rows'][3]['blocks'][1]
-        ids,symbols=selected(c)
-        data,ath=demo_data(TODAY,ids,symbols,c['history_days'])
+        ids,symbols=plan(c)
+        data,ath=demo_data(TODAY,ids,symbols)
         box=(0,0,843,498)
         canvas=Canvas(c)
 
@@ -193,8 +189,6 @@ class ScribeTests(unittest.TestCase):
                     for call in calls[:4]]
 
         self.assertEqual(summary_style(hy),summary_style(vix))
-        # Legacy configurations with compact=true must still use that style.
-        self.assertEqual(summary_style(hy),summary_style(dict(vix,compact=True)))
         short=Series({TODAY:20})
         calls=calls_for(vix,{'vix':short})
         label=next(call for call in calls if call.args[2]=='5Y PERCENTILE')
@@ -204,8 +198,47 @@ class ScribeTests(unittest.TestCase):
         self.assertTrue(any(call.args[2].startswith('30D ')
                             for call in calls_for(compact)))
 
+    def test_history_requirements_follow_views_and_dependencies(self):
+        c=validate(self.config())
+        requirements,symbols=plan(c)
+        self.assertEqual(symbols,{'VOO','QQQ','SMH','QLD'})
+        for k in ('boc','ca2','ca5','fed','fed_low','fed_high','us2'):
+            self.assertEqual(requirements[k],30,k)
+        for k in ('us10','real10','breakeven10'):
+            self.assertEqual(requirements[k],365,k)
+        self.assertEqual(requirements['hy'],3*366)
+        self.assertEqual(requirements['vix'],5*366)
+        c['rows'][3]['blocks'][1]['percentile_years']=20
+        expanded,_=plan(validate(c))
+        self.assertEqual(expanded['vix'],20*366)
+        self.assertEqual({k:v for k,v in expanded.items() if k!='vix'},
+                         {k:v for k,v in requirements.items() if k!='vix'})
+
+    def test_cache_preserves_long_history_across_short_refresh(self):
+        from urllib.parse import parse_qs, urlparse
+        def response(url):
+            start=date.fromisoformat(parse_qs(urlparse(url).query)['cosd'][0])
+            return 'observation_date,VIXCLS\n'+''.join(
+                f'{start+timedelta(days=i)},20\n'
+                for i in range((TODAY-start).days+1))
+        with tempfile.TemporaryDirectory() as d, patch('scribe.sources.request',side_effect=response) as fetch:
+            long=Store(TODAY,d,{'vix':1830}).series('vix')
+            short=Store(TODAY,d,{'vix':365},refresh=True).series('vix')
+            self.assertLess(len(short.points),len(long.points))
+            self.assertEqual(Store(TODAY,d,{'vix':1830}).series('vix').points,long.points)
+            self.assertEqual(fetch.call_count,2)
+            fetch.side_effect=OSError('network down')
+            cached=Store(TODAY,d,{'vix':1830},refresh=True).series('vix')
+            self.assertEqual(cached.points,long.points)
+            self.assertEqual(cached.warning,'CACHED')
+
+    def test_cache_write_failure_keeps_fresh_data(self):
+        body='observation_date,VIXCLS\n2026-12-01,20\n'
+        with tempfile.TemporaryDirectory() as d, patch('scribe.sources.request',return_value=body), patch('scribe.sources.atomic_write',side_effect=OSError('read only')):
+            self.assertEqual(Store(TODAY,d,{'vix':30}).series('vix').last,(TODAY,20))
+
     def test_missing_macro_data_renders(self):
-        c=self.config(); ids,symbols=selected(c); _,ath=demo_data(TODAY,ids,symbols)
+        c=self.config(); ids,symbols=plan(c); _,ath=demo_data(TODAY,ids,symbols)
         im=render(c,{k:Series({},'UNAVAILABLE') for k in ids},ath)
         self.assertEqual(im.size,(1860,2480))
 
@@ -219,10 +252,10 @@ class ScribeTests(unittest.TestCase):
 
     def test_breadth_csv_is_optional_and_validated(self):
         with tempfile.TemporaryDirectory() as d:
-            self.assertEqual(Store(TODAY,d).series('breadth_sp500').warning,'CSV REQUIRED')
+            self.assertEqual(Store(TODAY,d,{'breadth_sp500':30}).series('breadth_sp500').warning,'CSV REQUIRED')
             p=Path(d)/'breadth_sp500.csv'; p.write_text('date,value\n2026-12-01,62\n')
-            self.assertEqual(Store(TODAY,d,csv_dir=d).series('breadth_sp500').last[1],62)
+            self.assertEqual(Store(TODAY,d,{'breadth_sp500':30},csv_dir=d).series('breadth_sp500').last[1],62)
             p.write_text('date,value\n2026-12-01,120\n')
-            self.assertEqual(Store(TODAY,d,csv_dir=d).series('breadth_sp500').warning,'CSV ERROR')
+            self.assertEqual(Store(TODAY,d,{'breadth_sp500':30},csv_dir=d).series('breadth_sp500').warning,'CSV ERROR')
 
 if __name__=='__main__': unittest.main()

@@ -1,5 +1,6 @@
 """Validate layout configuration and allocate exact, non-overlapping rectangles."""
 from .metrics import CATALOG, ATH_LABELS
+from .planning import MAX_HISTORY_DAYS
 
 VIEWS = {'drawdown', 'table', 'chart', 'number', 'bar'}
 
@@ -37,21 +38,19 @@ def validate(config):
                 years = b['percentile_years']
                 if (type(years) is not int or not 1 <= years <= 30
                         or view != 'chart' or len(ids) != 1 or b.get('summary')
-                        or config['history_days'] < years * 366):
-                    raise ValueError('Percentile requires a single daily chart and sufficient history_days')
+                        or b.get('compact')):
+                    raise ValueError('Percentile requires a single non-compact daily chart')
             if view == 'chart':
                 if b.get('compact') and (len(ids) != 1 or b.get('summary')):
                     raise ValueError('Compact chart requires one series and no summary')
                 if len(ids) > 2 or len({CATALOG[k].unit for k in ids}) != 1:
                     raise ValueError('Chart requires one or two series of matching units')
-                if not 7 <= b.get('days', 365) <= config['history_days']:
+                if type(b.get('days', 365)) is not int or not 7 <= b.get('days', 365) <= MAX_HISTORY_DAYS:
                     raise ValueError('Chart days outside history window')
                 if b.get('shade_between') and len(ids) != 2:
                     raise ValueError('Shading requires exactly two series')
             if view == 'bar' and (any(CATALOG[k].unit != '%' for k in ids) or b.get('max', 100) <= 0):
                 raise ValueError('Bar requires percent metrics and positive maximum')
-    if config['history_days'] < config['change_days']:
-        raise ValueError('History must cover change period')
     return config
 
 
