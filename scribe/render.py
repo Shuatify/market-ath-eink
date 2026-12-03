@@ -112,6 +112,16 @@ class Canvas:
                 fill=int(cw*min(1,max(0,-value/b.get('bar_max',50))))
                 if fill: self.d.rectangle((xx,bar_y,xx+fill,bar_y+9),fill=30)
 
+        # Keep the central gutter white; draw only between occupied cards.
+        if b.get('row_dividers', True):
+            for row in range(1, rows):
+                divider_y = y + row * (ch + 20) - 10
+                for col in range(cols):
+                    if row * cols + col >= len(ids):
+                        continue
+                    xx = x + col * (cw + gap)
+                    self.line(xx, divider_y, xx + cw - 1, divider_y, gray=215, width=2)
+
     def table(self,b,box,data,ath):
         x,y,w,h=box; ids=b['metrics']; step=h//len(ids)
         if step<77: raise ValueError('Table row too short')

@@ -23,7 +23,7 @@ On a Linux host install DejaVu Sans (e.g. `fonts-dejavu-core`); on macOS the ren
 
 | View | Options | Example |
 | --- | --- | --- |
-| drawdown | symbols, columns, style (split/bar/number), bar_max | VOO, QQQ, SMH, QLD |
+| drawdown | symbols, columns, style (split/bar/number), bar_max, row_dividers (default true) | VOO, QQQ, SMH, QLD |
 | table | metrics | BoC, CA 2Y, CA 5Y |
 | chart | metrics (1–2 same-unit series), days, summary, shade_between, compact (single series) | US 10Y and Real 10Y with breakeven summary |
 | number | metrics | VIX, HY spread |

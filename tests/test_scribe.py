@@ -94,6 +94,24 @@ class ScribeTests(unittest.TestCase):
              'QQQ':{'price_time':'2026-12-01T15:55:00-05:00'}}
         self.assertEqual(header_meta(b,{},ath),'EARLIEST 2026-12-01 15:55 ET')
 
+    def test_ath_row_dividers_leave_column_gutter_clear(self):
+        c = validate(self.config())
+        ids, symbols = selected(c)
+        data, ath = demo_data(TODAY, ids, symbols)
+        b, (x, y, w, h) = next(iter(blocks(c)))
+        self.assertEqual(b['columns'], 2)
+        # The renderer's 79px heading and 20px row gap.
+        cw = (w - 42) // 2
+        ch = (h - 79 - 20) // 2
+        divider_y = y + 79 + ch + 10
+        im = render(c, data, ath)
+        self.assertEqual(im.getpixel((x + cw // 2, divider_y)), 215)
+        self.assertEqual(im.getpixel((x + cw + 21, divider_y)), 255)
+        self.assertEqual(im.getpixel((x + cw + 42 + cw // 2, divider_y)), 215)
+        b['row_dividers'] = False
+        im = render(c, data, ath)
+        self.assertEqual(im.getpixel((x + cw // 2, divider_y)), 255)
+
     def test_missing_macro_data_renders(self):
         c=self.config(); ids,symbols=selected(c); _,ath=demo_data(TODAY,ids,symbols)
         im=render(c,{k:Series({},'UNAVAILABLE') for k in ids},ath)
