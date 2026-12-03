@@ -158,20 +158,16 @@ class Canvas:
         x,y,w,h=box; ids=b['metrics']; summary=b.get('summary',[]); unit=CATALOG[ids[0]].unit
         percentile_years=b.get('percentile_years')
         n=len(ids)+len(summary)+int(percentile_years is not None); cell=w//n
-        compact=b.get('compact',False)
+        # Percentiles always use the same two-column summary (label and
+        # bold value), regardless of the compact preference.
+        compact=b.get('compact',False) and percentile_years is None
         if compact:
             k=ids[0]
             s,d,v,spec=self.metric(k,data)
             self.text(x,y,format_value(v,spec.unit),87,True,width=w*.55)
             status=' [C]' if 'CACHED' in s.warning else (' [S]' if s.warning and s.points else '')
-            if percentile_years is not None:
-                rank=s.percentile(percentile_years)
-                rank_text='N/A' if rank is None else f'{rank:.0f}%'
-                annotation=f'{percentile_years}Y PCTL {rank_text}'
-            else:
-                change=format_change(s,spec,self.config['change_days'])
-                annotation=f"{self.config['change_days']}D {change}"
-            self.text(x+w,y+25,annotation+status,
+            change=format_change(s,spec,self.config['change_days'])
+            self.text(x+w,y+25,f"{self.config['change_days']}D {change}{status}",
                       34,gray=60,width=w*.42,right=True)
         else:
             for i,k in enumerate(ids+summary):
@@ -182,7 +178,7 @@ class Canvas:
                     if i==0: self.line(xx,y+124,xx+65,y+124,20,6)
                     else:
                         for j in range(0,65,23): self.line(xx+j,y+124,xx+j+12,y+124,90,5)
-        if percentile_years is not None and not compact:
+        if percentile_years is not None:
             rank=data[ids[0]].percentile(percentile_years)
             self.text(x+w,y,f'{percentile_years}Y PERCENTILE',34,
                       width=cell-10,right=True)

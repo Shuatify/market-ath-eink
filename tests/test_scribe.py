@@ -79,7 +79,7 @@ class ScribeTests(unittest.TestCase):
         self.assertEqual(c['rows'][0]['blocks'][0]['style'], 'split')
         self.assertEqual(c['rows'][1]['blocks'][1]['metrics'], ['fed','us2','us10'])
         self.assertEqual(c['rows'][3]['blocks'][1]['view'], 'chart')
-        self.assertTrue(c['rows'][3]['blocks'][1]['compact'])
+        self.assertFalse(c['rows'][3]['blocks'][1].get('compact',False))
         self.assertEqual(c['rows'][3]['blocks'][1]['title'],'VIX')
         self.assertEqual(c['rows'][3]['blocks'][1]['percentile_years'],5)
         geometry=list(blocks(c))
@@ -155,33 +155,54 @@ class ScribeTests(unittest.TestCase):
         block['compact']=True
         validate(c)
 
-    def test_compact_vix_percentile_replaces_change(self):
+    def test_hy_and_vix_percentile_use_identical_summary_style(self):
         c=validate(self.config())
-        b=c['rows'][3]['blocks'][1]
+        hy=c['rows'][2]['blocks'][1]
+        vix=c['rows'][3]['blocks'][1]
         ids,symbols=selected(c)
         data,ath=demo_data(TODAY,ids,symbols,c['history_days'])
-        rank=data['vix'].percentile(5)
-        self.assertIsNotNone(rank)
-        canvas=Canvas(c)
         box=(0,0,843,498)
-        with patch.object(canvas,'text',wraps=canvas.text) as draw:
-            canvas.chart(b,box,data,ath)
-            labels=[call.args[2] for call in draw.call_args_list]
-            annotation=f'5Y PCTL {rank:.0f}%'
-            self.assertIn(annotation,labels)
-            self.assertFalse(any(label.startswith('30D ') for label in labels))
-            self.assertNotIn('5Y PERCENTILE',labels)
-            call=next(call for call in draw.call_args_list if call.args[2]==annotation)
-            self.assertTrue(call.kwargs['right'])
-            self.assertEqual(call.args[0],843)
+        canvas=Canvas(c)
+
+        def calls_for(block, dataset=data):
+            with patch.object(canvas,'text',wraps=canvas.text) as draw:
+                canvas.chart(block,box,dataset,ath)
+                return draw.call_args_list
+
+        def summary_style(block):
+            calls=calls_for(block)
+            years=block['percentile_years']
+            metric=block['metrics'][0]
+            rank=data[metric].percentile(years)
+            self.assertIsNotNone(rank)
+            labels=[call.args[2] for call in calls]
+            self.assertFalse(any(label.startswith('30D ') or ' PCTL ' in label
+                                 for label in labels))
+            label=next(call for call in calls if call.args[2]==f'{years}Y PERCENTILE')
+            # The shared summary draws label and value consecutively.
+            value=calls[calls.index(label)+1]
+            self.assertEqual(value.args[2],f'{rank:.0f}%')
+            self.assertEqual(label.args[:2],(843,0))
+            self.assertEqual(value.args[:2],(843,43))
+            self.assertEqual(label.args[3],34)
+            self.assertEqual(value.args[3:],(65,True))
+            self.assertTrue(label.kwargs['right'])
+            self.assertTrue(value.kwargs['right'])
+            # Compare geometry, typography and color, excluding the text itself.
+            return [(call.args[:2],call.args[3:],call.kwargs)
+                    for call in calls[:4]]
+
+        self.assertEqual(summary_style(hy),summary_style(vix))
+        # Legacy configurations with compact=true must still use that style.
+        self.assertEqual(summary_style(hy),summary_style(dict(vix,compact=True)))
         short=Series({TODAY:20})
-        with patch.object(canvas,'text',wraps=canvas.text) as draw:
-            canvas.chart(b,box,{'vix':short},ath)
-            self.assertIn('5Y PCTL N/A',[call.args[2] for call in draw.call_args_list])
-        b.pop('percentile_years')
-        with patch.object(canvas,'text',wraps=canvas.text) as draw:
-            canvas.chart(b,box,data,ath)
-            self.assertTrue(any(call.args[2].startswith('30D ') for call in draw.call_args_list))
+        calls=calls_for(vix,{'vix':short})
+        label=next(call for call in calls if call.args[2]=='5Y PERCENTILE')
+        self.assertEqual(calls[calls.index(label)+1].args[2],'N/A')
+        compact=dict(vix,compact=True)
+        compact.pop('percentile_years')
+        self.assertTrue(any(call.args[2].startswith('30D ')
+                            for call in calls_for(compact)))
 
     def test_missing_macro_data_renders(self):
         c=self.config(); ids,symbols=selected(c); _,ath=demo_data(TODAY,ids,symbols)
