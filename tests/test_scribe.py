@@ -1,4 +1,3 @@
-import copy
 import json
 import tempfile
 import unittest
@@ -6,13 +5,14 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
 from zoneinfo import ZoneInfo
-from scribe.metrics import CATALOG, Series, combine, format_change, clean
+from scribe.metrics import CATALOG, Series, combine, format_change
 from scribe.sources import Store, parse_fred, parse_boc
 from scribe.layout import validate, blocks
 from scribe.__main__ import demo_data
 from scribe.ath import ath_data, validate_cards
 from scribe.planning import plan
 from scribe.render import Canvas, render, header_meta
+from scribe import style
 
 ROOT=Path(__file__).resolve().parent.parent
 TODAY=date(2026,12,1)
@@ -65,6 +65,20 @@ class ScribeTests(unittest.TestCase):
         c=self.config(); c['rows'][1]['blocks'][0]['metrics']=['not_known']
         with self.assertRaises(ValueError): validate(c)
 
+    def test_config_rejects_unused_options_and_invalid_geometry(self):
+        c=self.config()
+        c['rows'][0]['blocks'][0]['labels']={'VOO':'unused'}
+        with self.assertRaises(ValueError): validate(c)
+        c=self.config()
+        c['rows'][0]['blocks'][0]['columns']=2.5
+        with self.assertRaises(ValueError): validate(c)
+        c=self.config()
+        c['rows'][2]['blocks'][1]['summary']=['hy']
+        with self.assertRaises(ValueError): validate(c)
+        c=self.config()
+        c['rows'][2]['weight']=4
+        with self.assertRaises(ValueError): validate(c)
+
     def test_profiles_render_and_rectangles_do_not_overlap(self):
         for p in [ROOT/'scribe/config.json',ROOT/'scribe/profiles/breadth.json']:
             c=validate(json.loads(p.read_text())); ids,symbols=plan(c)
@@ -104,14 +118,14 @@ class ScribeTests(unittest.TestCase):
         data, ath = demo_data(TODAY, ids, symbols)
         b, (x, y, w, h) = next(iter(blocks(c)))
         self.assertEqual(b['columns'], 2)
-        # The renderer's 79px heading and 20px row gap.
-        cw = (w - 42) // 2
-        ch = (h - 79 - 20) // 2
-        divider_y = y + 79 + ch + 10
+        gap=style.ATH_COLUMN_GAP
+        cw=(w-gap)//2
+        ch=(h-style.HEADER_HEIGHT-style.ATH_ROW_GAP)//2
+        divider_y=y+style.HEADER_HEIGHT+ch+style.ATH_ROW_GAP//2
         im = render(c, data, ath)
         self.assertEqual(im.getpixel((x + cw // 2, divider_y)), 215)
-        self.assertEqual(im.getpixel((x + cw + 21, divider_y)), 255)
-        self.assertEqual(im.getpixel((x + cw + 42 + cw // 2, divider_y)), 215)
+        self.assertEqual(im.getpixel((x + cw + gap//2, divider_y)), 255)
+        self.assertEqual(im.getpixel((x + cw + gap + cw // 2, divider_y)), 215)
         b['row_dividers'] = False
         im = render(c, data, ath)
         self.assertEqual(im.getpixel((x + cw // 2, divider_y)), 255)
