@@ -14,7 +14,7 @@
     "meta_size": 34
   },
   "change_days": 30,
-  "history_days": 1098,
+  "history_days": 1830,
   "cache_hours": 6,
   "rows": [
     {
@@ -101,12 +101,13 @@
         },
         {
           "view": "chart",
-          "title": "EQUITY VOLATILITY",
+          "title": "VIX",
           "metrics": [
             "vix"
           ],
           "days": 365,
-          "compact": true
+          "compact": true,
+          "percentile_years": 5
         }
       ]
     }

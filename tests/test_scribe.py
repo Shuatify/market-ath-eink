@@ -80,6 +80,8 @@ class ScribeTests(unittest.TestCase):
         self.assertEqual(c['rows'][1]['blocks'][1]['metrics'], ['fed','us2','us10'])
         self.assertEqual(c['rows'][3]['blocks'][1]['view'], 'chart')
         self.assertTrue(c['rows'][3]['blocks'][1]['compact'])
+        self.assertEqual(c['rows'][3]['blocks'][1]['title'],'VIX')
+        self.assertEqual(c['rows'][3]['blocks'][1]['percentile_years'],5)
         geometry=list(blocks(c))
         self.assertEqual(geometry[-2][1][2],geometry[-1][1][2])
 
@@ -147,9 +149,39 @@ class ScribeTests(unittest.TestCase):
             self.assertTrue(call.kwargs['right'])
         c['history_days']=400
         with self.assertRaises(ValueError): validate(c)
-        c['history_days']=1098
-        block['compact']=True
+        c['history_days']=1829
         with self.assertRaises(ValueError): validate(c)
+        c['history_days']=1830
+        block['compact']=True
+        validate(c)
+
+    def test_compact_vix_percentile_replaces_change(self):
+        c=validate(self.config())
+        b=c['rows'][3]['blocks'][1]
+        ids,symbols=selected(c)
+        data,ath=demo_data(TODAY,ids,symbols,c['history_days'])
+        rank=data['vix'].percentile(5)
+        self.assertIsNotNone(rank)
+        canvas=Canvas(c)
+        box=(0,0,843,498)
+        with patch.object(canvas,'text',wraps=canvas.text) as draw:
+            canvas.chart(b,box,data,ath)
+            labels=[call.args[2] for call in draw.call_args_list]
+            annotation=f'5Y PCTL {rank:.0f}%'
+            self.assertIn(annotation,labels)
+            self.assertFalse(any(label.startswith('30D ') for label in labels))
+            self.assertNotIn('5Y PERCENTILE',labels)
+            call=next(call for call in draw.call_args_list if call.args[2]==annotation)
+            self.assertTrue(call.kwargs['right'])
+            self.assertEqual(call.args[0],843)
+        short=Series({TODAY:20})
+        with patch.object(canvas,'text',wraps=canvas.text) as draw:
+            canvas.chart(b,box,{'vix':short},ath)
+            self.assertIn('5Y PCTL N/A',[call.args[2] for call in draw.call_args_list])
+        b.pop('percentile_years')
+        with patch.object(canvas,'text',wraps=canvas.text) as draw:
+            canvas.chart(b,box,data,ath)
+            self.assertTrue(any(call.args[2].startswith('30D ') for call in draw.call_args_list))
 
     def test_missing_macro_data_renders(self):
         c=self.config(); ids,symbols=selected(c); _,ath=demo_data(TODAY,ids,symbols)

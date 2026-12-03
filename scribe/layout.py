@@ -37,8 +37,8 @@ def validate(config):
                 years = b['percentile_years']
                 if (type(years) is not int or not 1 <= years <= 30
                         or view != 'chart' or len(ids) != 1 or b.get('summary')
-                        or b.get('compact') or config['history_days'] < years * 366):
-                    raise ValueError('Percentile requires a single non-compact daily chart and sufficient history_days')
+                        or config['history_days'] < years * 366):
+                    raise ValueError('Percentile requires a single daily chart and sufficient history_days')
             if view == 'chart':
                 if b.get('compact') and (len(ids) != 1 or b.get('summary')):
                     raise ValueError('Compact chart requires one series and no summary')

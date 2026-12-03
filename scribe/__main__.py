@@ -24,7 +24,7 @@ def selected(config):
     return metrics,symbols
 
 
-def demo_data(today, ids, symbols, history_days=1098):
+def demo_data(today, ids, symbols, history_days=1830):
     bases={'boc':2.25,'ca2':2.65,'ca5':3.1,'ca10':3.4,'fed_low':3.5,'fed_high':3.75,'us2':3.62,'us10':4.28,'real10':1.94,'hy':382,'vix':22.4,'breadth_sp500':62,'breadth_ndx':45,'nfci':-.4,'ig':90}
     data={}
     def get(k):
