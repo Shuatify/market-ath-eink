@@ -44,3 +44,7 @@ Run unit tests: `python -m unittest discover -s tests -v`.
 ## Hosting privately on Synology (optional later)
 
 `python build.py` updates `site/index.html`; any local web server can serve `site/`, e.g. `python3 -m http.server 8088 --directory site` (foreground only). For true 24/7 use, put the script behind a Synology Task Scheduler job and the page behind a LAN web server. Seeedash documentation mentions LAN web content, but confirm your particular screen, firmware and network can use it before relying on this mode.
+
+## Kindle Scribe
+
+See [the Scribe documentation](scribe/README.md#shared-github-pages-publication-opt-in) for the optional shared Pages publication workflow, data-permission requirements, and failure recovery. The existing E1001 dispatch schedule and output remain unchanged.
