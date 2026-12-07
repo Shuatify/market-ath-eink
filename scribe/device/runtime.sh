@@ -38,7 +38,7 @@ flock -n 8 || fail "runtime already running"
 session=0
 wifi_owned=0
 armed=0
-display_ready=0
+scheduled_display_ready=0
 cycles=0
 successful=0
 listener=
@@ -95,7 +95,7 @@ restore_wifi() {
 
 leave_dashboard() {
     armed=0
-    display_ready=0
+    scheduled_display_ready=0
     session=0
     restore_wifi || fail "could not restore Wi-Fi; use native UI"
     log "mode=active"
@@ -127,8 +127,8 @@ refresh() {
 
 enter_dashboard() {
     [ "$session" -eq 0 ] || return 0
-    # goingToScreenSaver precedes native rendering; give it time to finish.
-    sleep 2
+    # RUN-001: two seconds was too early; eight is an experimental settling delay.
+    sleep 8
     is_screensaver || return 0
     wifi_state || fail "cannot read original Wi-Fi settings"
     case "$cmd_state:$wifi_state_value" in
@@ -137,11 +137,11 @@ enter_dashboard() {
     esac
     session=1
     armed=0
-    display_ready=0
+    scheduled_display_ready=0
     log "mode=dashboard"
-    if refresh --cached-display; then
-        display_ready=1
-    else
+    # Even successful FBInk can be overwritten by the native screensaver.
+    # The first successful scheduled refresh must redraw once per session.
+    if ! refresh --cached-display; then
         log "cached display unavailable; retry on scheduled refresh"
     fi
     is_screensaver || leave_dashboard
@@ -179,7 +179,7 @@ scheduled_refresh() {
     if lipc-set-prop -i "$CMD" wirelessEnable 1 &&
        lipc-set-prop -i "$WIFID" enable 1 && network_ready && is_screensaver; then
         log "network ready after $(( $(date +%s) - started ))s"
-        if [ "$display_ready" -eq 1 ]; then
+        if [ "$scheduled_display_ready" -eq 1 ]; then
             refresh
             refresh_rc=$?
         else
@@ -188,7 +188,7 @@ scheduled_refresh() {
         fi
         log "refresh exit=$refresh_rc"
         if [ "$refresh_rc" -eq 0 ]; then
-            display_ready=1
+            scheduled_display_ready=1
             successful=$((successful + 1))
         fi
     else
@@ -219,6 +219,9 @@ while IFS= read -r line <&3; do
     event_line=$line
     case "$event_line" in \[*\]\ *) event_line=${event_line#*] } ;; esac
     event=${event_line%% *}
+    if [ "${SCRIBE_TRACE_EVENTS:-0}" = 1 ]; then
+        log "event=[$line] state=$(lipc-get-prop "$POWERD" state)"
+    fi
     case "$event" in
         goingToScreenSaver)
             enter_dashboard
@@ -227,7 +230,11 @@ while IFS= read -r line <&3; do
             [ "$session" -eq 0 ] || leave_dashboard
             ;;
         readyToSuspend)
-            is_screensaver || continue
+            state=$(lipc-get-prop "$POWERD" state) || fail "cannot read power state"
+            if [ "$state" != screenSaver ]; then
+                log "readyToSuspend ignored: state=$state"
+                continue
+            fi
             # Recover if the initial transition event was missed.
             [ "$session" -eq 1 ] || enter_dashboard
             [ "$session" -eq 1 ] && is_screensaver || continue
