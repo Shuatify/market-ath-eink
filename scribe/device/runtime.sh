@@ -202,8 +202,9 @@ scheduled_refresh() {
     log "cycle=$cycles end duration=$(( $(date +%s) - started ))s"
 }
 
-work=$(mktemp -d "$STATE_DIR/.runtime.XXXXXX") || fail "mktemp failed"
+work=$(mktemp -d /tmp/scribe-runtime.XXXXXX) || fail "mktemp failed"
 mkfifo "$work/events" || fail "mkfifo failed"
+# The FIFO lives on Linux /tmp, not the user-visible USB storage.
 # Use exactly the wildcard/timestamp multievent format observed in EVT-001.
 # Close the inherited runtime lock in the listener.
 lipc-wait-event -m -t "$POWERD" '*' 8>&- > "$work/events" &
