@@ -150,7 +150,7 @@ refresh() {
 plan_market_wake() {
     [ "$MARKET_AWARE" -eq 1 ] || return 0
     now=$(date +%s)
-    if next_refresh=$(schedule_next "$SCHEDULE_FILE" "$now" 2>/dev/null); then
+    if next_refresh=$(schedule_next "$SCHEDULE_FILE" "$((now + ${1:-0}))" 2>/dev/null); then
         log "schedule=calendar next_refresh_epoch=$next_refresh"
     else
         # Prefer recovery to silently missing market updates if the cached
@@ -251,7 +251,8 @@ scheduled_refresh() {
         if ! is_dashboard_state; then leave_dashboard; return 0; fi
         fail "Wi-Fi disable failed"
     fi
-    plan_market_wake
+    # Do not select the same slot again after a wake within the early tolerance.
+    plan_market_wake 15
     log "cycle=$cycles end duration=$(( $(date +%s) - started ))s"
 }
 
