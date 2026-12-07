@@ -129,3 +129,30 @@ class DeviceRefreshTest(unittest.TestCase):
     def test_304_without_cache_is_rejected(self):
         self.run_refresh(ok=False, STATUS="304")
         self.assertEqual(self.rendered(), 0)
+
+    def test_cached_display_does_not_request_network(self):
+        self.run_refresh()
+        self.requests.unlink(missing_ok=True)
+        self.run_refresh("--cached-display", CURL_RC="7")
+        self.assertFalse(self.requests.exists())
+        self.assertEqual(self.rendered(), 2)
+        self.assertEqual(self.cached(), self.source.read_bytes())
+
+    def test_missing_cache_is_rejected_offline(self):
+        self.run_refresh("--cached-display", ok=False)
+        self.assertEqual(self.rendered(), 0)
+        self.assertFalse(self.requests.exists())
+
+    def test_screensaver_guard_blocks_render_in_active_mode(self):
+        self.run_refresh()
+        probe = self.root / "lipc-get-prop"
+        probe.write_text("#!/bin/sh\nprintf 'active\\n'\n")
+        probe.chmod(0o755)
+        self.run_refresh("--cached-display", ok=False, SCRIBE_REQUIRE_SCREENSAVER="1")
+        self.make_image(0)
+        self.run_refresh(ok=False, TAG='"v2"', SCRIBE_REQUIRE_SCREENSAVER="1")
+        self.assertEqual(self.rendered(), 1)
+        self.assertEqual((self.state / "etag").read_text(), '"v1"\n')
+        probe.write_text("#!/bin/sh\nprintf 'screenSaver\\n'\n")
+        self.run_refresh("--cached-display", SCRIBE_REQUIRE_SCREENSAVER="1")
+        self.assertEqual(self.rendered(), 2)
