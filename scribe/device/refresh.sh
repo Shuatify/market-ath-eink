@@ -7,11 +7,15 @@ URL=${SCRIBE_URL:-https://shuatify.github.io/market-ath-eink/scribe/dashboard.pn
 FBINK=${SCRIBE_FBINK:-/mnt/us/libkh/bin/fbink}
 
 force=0
+cached=0
 case "$#" in
     0) ;;
-    1) [ "$1" = "--force-display" ] || { echo "Usage: $0 [--force-display]" >&2; exit 2; }
-       force=1 ;;
-    *) echo "Usage: $0 [--force-display]" >&2; exit 2 ;;
+    1) case "$1" in
+           --force-display) force=1 ;;
+           --cached-display) cached=1 ;;
+           *) echo "Usage: $0 [--force-display|--cached-display]" >&2; exit 2 ;;
+       esac ;;
+    *) echo "Usage: $0 [--force-display|--cached-display]" >&2; exit 2 ;;
 esac
 
 log() {
@@ -42,6 +46,30 @@ ETAG_FILE="$STATE_DIR/etag"
 DIRTY="$STATE_DIR/display-unknown"
 CANDIDATE="$WORK/dashboard.png"
 
+render() {
+    if [ "${SCRIBE_REQUIRE_SCREENSAVER:-0}" = 1 ]; then
+        [ "$(lipc-get-prop com.lab126.powerd state)" = screenSaver ] || fail "not in ScreenSaver"
+    fi
+    # A failed or interrupted display is not considered current.
+    : > "$DIRTY" || fail "cannot mark display unknown"
+    "$FBINK" -f -w -g "file=$1,halign=CENTER,valign=CENTER"
+    rc=$?
+    [ "$rc" -eq 0 ] || fail "fbink_exit=$rc; previous cache retained"
+    if [ "${SCRIBE_REQUIRE_SCREENSAVER:-0}" = 1 ]; then
+        [ "$(lipc-get-prop com.lab126.powerd state)" = screenSaver ] || fail "left ScreenSaver during render"
+    fi
+    log "fbink_exit=0"
+}
+
+
+if [ "$cached" -eq 1 ]; then
+    valid_png "$IMAGE" || fail "no valid cached PNG"
+    render "$IMAGE"
+    rm -f "$DIRTY" || fail "cannot clear display marker"
+    log "result=cached-display"
+    exit 0
+fi
+
 # Only send a validator when the cached file passes the lightweight checks.
 etag=
 if valid_png "$IMAGE" && [ -s "$ETAG_FILE" ]; then
@@ -60,14 +88,6 @@ rc=$?
 [ "$rc" -eq 0 ] || fail "curl_exit=$rc http_status=$status"
 log "http_status=$status"
 
-render() {
-    # A failed or interrupted display is not considered current.
-    : > "$DIRTY" || fail "cannot mark display unknown"
-    "$FBINK" -f -w -g "file=$1,halign=CENTER,valign=CENTER"
-    rc=$?
-    [ "$rc" -eq 0 ] || fail "fbink_exit=$rc; previous cache retained"
-    log "fbink_exit=0"
-}
 
 case "$status" in
     304)
