@@ -29,6 +29,12 @@ done
 log() { printf '%s %s\n' "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" "$*"; }
 fail() { log "ERROR $*" >&2; exit 1; }
 is_screensaver() { [ "$(lipc-get-prop "$POWERD" state)" = screenSaver ]; }
+is_dashboard_state() {
+    case "$(lipc-get-prop "$POWERD" state)" in
+        screenSaver|readyToSuspend) return 0 ;;
+        *) return 1 ;;
+    esac
+}
 
 [ -r "$REFRESH" ] || fail "missing refresh client: $REFRESH"
 mkdir -p "$STATE_DIR" || fail "cannot create state directory"
@@ -54,14 +60,14 @@ wifi_state() {
 
 wifi_off() {
     for attempt in 1 2; do
-        is_screensaver || return 1
+        is_dashboard_state || return 1
         lipc-set-prop -i "$WIFID" enable 0
         off_wifid=$?
         lipc-set-prop -i "$CMD" wirelessEnable 0
         off_cmd=$?
         log "Wi-Fi disable attempt=$attempt exits: wifid=$off_wifid cmd=$off_cmd"
         for elapsed in 0 1 2 3 4 5; do
-            is_screensaver || return 1
+            is_dashboard_state || return 1
             if wifi_state && [ "$cmd_state" = 0 ] && [ "$wifi_state_value" = 0 ]; then
                 return 0
             fi
@@ -125,11 +131,8 @@ refresh() {
     SCRIBE_STATE_DIR="$STATE_DIR" SCRIBE_REQUIRE_SCREENSAVER=1 sh "$REFRESH" "$@"
 }
 
-enter_dashboard() {
+begin_session() {
     [ "$session" -eq 0 ] || return 0
-    # RUN-001: two seconds was too early; eight is an experimental settling delay.
-    sleep 8
-    is_screensaver || return 0
     wifi_state || fail "cannot read original Wi-Fi settings"
     case "$cmd_state:$wifi_state_value" in
         0:0|1:1) saved_cmd=$cmd_state; saved_wifid=$wifi_state_value ;;
@@ -139,12 +142,20 @@ enter_dashboard() {
     armed=0
     scheduled_display_ready=0
     log "mode=dashboard"
+}
+
+enter_dashboard() {
+    [ "$session" -eq 0 ] || return 0
+    # RUN-001: two seconds was too early; eight is an experimental settling delay.
+    sleep 8
+    is_screensaver || return 0
+    begin_session
     # Even successful FBInk can be overwritten by the native screensaver.
     # The first successful scheduled refresh must redraw once per session.
     if ! refresh --cached-display; then
         log "cached display unavailable; retry on scheduled refresh"
     fi
-    is_screensaver || leave_dashboard
+    is_dashboard_state || leave_dashboard
 }
 
 network_ready() {
@@ -231,21 +242,21 @@ while IFS= read -r line <&3; do
             ;;
         readyToSuspend)
             state=$(lipc-get-prop "$POWERD" state) || fail "cannot read power state"
-            if [ "$state" != screenSaver ]; then
-                log "readyToSuspend ignored: state=$state"
-                continue
-            fi
-            # Recover if the initial transition event was missed.
-            [ "$session" -eq 1 ] || enter_dashboard
-            [ "$session" -eq 1 ] && is_screensaver || continue
+            case "$state" in
+                screenSaver|readyToSuspend) ;;
+                *) log "readyToSuspend ignored: state=$state"; continue ;;
+            esac
+            # If entry was missed, capture settings without delaying suspend or drawing.
+            begin_session
+            is_dashboard_state || { leave_dashboard; continue; }
             if [ "$wifi_owned" -eq 0 ]; then
                 wifi_owned=1
                 if ! wifi_off; then
-                    if ! is_screensaver; then leave_dashboard; continue; fi
+                    if ! is_dashboard_state; then leave_dashboard; continue; fi
                     fail "initial Wi-Fi disable failed"
                 fi
             fi
-            is_screensaver || { leave_dashboard; continue; }
+            is_dashboard_state || { leave_dashboard; continue; }
             lipc-set-prop -i "$POWERD" rtcWakeup "$INTERVAL" || fail "RTC arm failed"
             armed=1
             log "RTC armed: ${INTERVAL}s"
