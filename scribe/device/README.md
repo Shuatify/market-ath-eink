@@ -36,3 +36,36 @@ Manual refresh tests on the physical Scribe (2026-12-03 EST, script commit `4783
 | REF-005 | Competing refresh rejected by flock | — |
 
 These are individual end-to-end observations with Wi-Fi already connected, not isolated screen-refresh or energy measurements. REF-004 simulated a display failure with `/bin/false`; physical driver failure and sudden power loss were not tested.
+
+## Power management runtime (Phase 3.4, fixed interval only)
+
+Install **both** scripts from the same revision into `/mnt/us/homelab/dashboard/`. Invoke with `sh`; no executable bit or system installation is required.
+
+```sh
+cd /mnt/us/homelab/dashboard
+sh -n refresh.sh && sh -n runtime.sh
+LOG="/mnt/us/homelab/logs/runtime-$(date -u +%Y%m%dT%H%M%SZ).log"
+nohup sh ./runtime.sh --rtc-seconds 120 --cycles 2 > "$LOG" 2>&1 < /dev/null &
+echo "PID=$! LOG=$LOG"
+```
+
+Start with the native UI active, Wi-Fi enabled and a previously cached dashboard. Press the power button to enter the native screensaver. After a two-second settling delay, `refresh.sh --cached-display` draws the cache without making an HTTP request. At readyToSuspend, the runtime disables Wi-Fi, arms the RTC and repeats the alarm request for successive ready events. Verified RTC wakes enable Wi-Fi, run one bounded refresh, disable Wi-Fi, and allow native suspend. The default RTC request of 525 seconds produced a roughly 600-second wake-to-wake interval in RTC-003. The 120-second setting is for quicker testing.
+
+The runtime uses a persistent timestamped wildcard LIPC event stream and a private FIFO in /tmp. It requires the native BusyBox shell tools including mkfifo and flock. No periodic active-mode polling, framework stop, direct kernel suspend, frontlight writes, or startup installation. It observes the screensaver state before rendering (including an optional guard inside the refresh client). There remains a small race if the user wakes the device during FBInk itself; the post-render guard retains the dirty marker on that path. The two-second delay and FIFO delivery across suspend require on-device verification.
+
+Power-button exit returns the runtime to active-mode listening and restores the two Wi-Fi settings captured at screensaver entry, if it changed them. Entering screensaver again redraws the cache. A missing or failed cached display triggers force-display on the next successful network request. While in dashboard mode the runtime temporarily enables Wi-Fi even if airplane mode was previously selected; stop it if you want uninterrupted airplane mode. An inconsistent initial pair of Wi-Fi settings causes a safe stop rather than guessing. No direct hardware radio-power guarantee is made from LIPC flags.
+
+Omit --cycles for normal continuous fixed-interval operation. --cycles N limits attempted verified RTC cycles, not successful downloads; on completion the runtime stops and attempts to restore original Wi-Fi settings. --rtc-seconds accepts 120–525. To stop an unlimited run, wake the Kindle with the physical power button, reconnect SSH, confirm the PID against `ps`, then `kill -TERM PID`. The process handles TERM/INT, closes the listener and restores its Wi-Fi settings; commands already in flight may delay exit. If Wi-Fi restoration fails, re-enable it via the native UI. An already armed RTC alarm may fire once after exit: the cancellation interface is not established, so this version does not write a guessed cancellation value. Do not use SIGKILL for ordinary shutdown. Do not run V7/RTC experiments or manual refresh concurrently with this runtime. The runtime lock prevents another copy using the same state directory.
+
+Optional variables: SCRIBE_STATE_DIR, SCRIBE_REFRESH (defaults to adjacent refresh.sh), SCRIBE_GATEWAY (default 192.168.50.1), plus the refresh client variables above. SCRIBE_REQUIRE_SCREENSAVER is an internal opt-in render guard; normal manual refresh behavior is unchanged.
+
+### Evidence and outstanding acceptance
+
+- RTC-001: verified one wake, 304 forced redraw; stopped on inconsistent cmd=1/wifid=0 during shutdown.
+- RTC-002: 3/3 refresh cycles, 120-second request, approximately 195-second wake-to-wake intervals; HTTP 200/304/304.
+- RTC-003: 3/3, 525-second request, kernel wake intervals 600.015613 and 599.999094 seconds; HTTP 304/304/304, first forced redraw.
+- All eight Wi-Fi shutdowns in RTC-002/003 succeeded on first attempt; bounded retry was not exercised on physical hardware. Frontlight properties remained zero. Native screensaver touch did not wake the device in the owner's RTC-001 observation.
+- EVT-001: goingToScreenSaver, outOfScreenSaver, exitingScreenSaver observed on physical device, using timestamped wildcard multievent output in an interactive terminal.
+- PWR-000: kernel reported 166176.793 seconds of continuous suspend; displayed battery was 94% at both baseline endpoints. Not an energy measurement.
+
+New integration acceptance: cached display after screensaver entry, two autonomous RTC cycles with persistent listener, physical power-button exit and Wi-Fi restoration, re-entry and cached redraw, clean manual stop. These are not yet verified on device. Host mock tests do not establish real firmware timing, event buffering or signal behavior during suspend. Market-aware scheduling, wall-clock alignment, quantitative battery measurements and automatic startup are deferred.
