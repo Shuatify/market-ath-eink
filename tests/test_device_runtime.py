@@ -119,14 +119,16 @@ class DeviceRuntimeTest(unittest.TestCase):
         return (self.root / "trace").read_text().splitlines()
 
     def test_two_cycles_cached_display_and_restore_wifi(self):
-        result = self.run_runtime("--cycles", "2")
+        result = self.run_runtime("--cycles", "2", SCRIBE_TRACE_EVENTS="1")
         trace = self.trace()
         self.assertEqual(trace.count("refresh --cached-display"), 1)
-        self.assertEqual(trace.count("refresh "), 2)
+        self.assertEqual(trace.count("refresh --force-display"), 1)
+        self.assertEqual(trace.count("refresh "), 1)
         self.assertEqual(trace.count("set rtc 525"), 3)
         self.assertEqual((self.root / "cmd").read_text(), "1")
         self.assertEqual((self.root / "wifid").read_text(), "1")
         self.assertIn("cycles=2 successful=2", result.stdout)
+        self.assertIn("readyToSuspend 10] state=screenSaver", result.stdout)
 
     def test_cache_miss_forces_first_network_display(self):
         self.run_runtime("--cycles", "2", MOCK_CACHE_RC="1")
