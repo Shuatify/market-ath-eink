@@ -27,9 +27,9 @@ def read(key):
 def write(key, value):
     (root / key).write_text(value)
 
-def wait_for(value):
+def wait_for(value, count=1):
     for _ in range(200):
-        if value in read("trace"):
+        if read("trace").splitlines().count(value) >= count:
             return
         time.sleep(.025)
     raise RuntimeError("missing trace: " + value)
@@ -47,7 +47,21 @@ elif name == "lipc-set-prop":
     trace("set " + key + " " + value)
 elif name == "lipc-wait-event":
     assert args == ["-m", "-t", "com.lab126.powerd", "*"]
-    if os.environ.get("MOCK_REENTRY") == "1":
+    if os.environ.get("MOCK_READY_STATES") == "1":
+        if os.environ.get("MOCK_MISSED_ENTRY") == "1":
+            wait_for("get state")
+        else:
+            wait_for("refresh --cached-display")
+        for i in range(2):
+            write("state", "readyToSuspend")
+            print("[01:00:00.000000] readyToSuspend 10", flush=True)
+            wait_for("set rtc 525", i * 2 + 1)
+            print("[01:00:05.000000] readyToSuspend 1", flush=True)
+            wait_for("set rtc 525", i * 2 + 2)
+            write("state", "screenSaver")
+            print("[01:10:00.000000] wakeupFromSuspend 505", flush=True)
+            wait_for("set cmd 0", i + 2)
+    elif os.environ.get("MOCK_REENTRY") == "1":
         wait_for("get state")
         write("state", "screenSaver")
         print("[01:00:00.000000] goingToScreenSaver 2", flush=True)
@@ -152,6 +166,32 @@ class DeviceRuntimeTest(unittest.TestCase):
         self.assertIn("mode=active", result.stdout)
         self.assertEqual(self.trace().count("refresh --cached-display"), 2)
         self.assertIn("cycles=1 successful=1", result.stdout)
+
+    def test_native_ready_state_allows_shutdown_and_repeated_rtc_arm(self):
+        result = self.run_runtime("--cycles", "2", MOCK_READY_STATES="1",
+                                  SCRIBE_TRACE_EVENTS="1")
+        self.assertIn("readyToSuspend 10] state=readyToSuspend", result.stdout)
+        self.assertNotIn("readyToSuspend ignored", result.stdout)
+        self.assertEqual(self.trace().count("set rtc 525"), 4)
+        self.assertEqual(self.trace().count("set cmd 0"), 3)
+        self.assertEqual(self.trace().count("refresh --force-display"), 1)
+        self.assertEqual(self.trace().count("refresh "), 1)
+        self.assertEqual((self.root / "cmd").read_text(), "1")
+        self.assertIn("cycles=2 successful=2", result.stdout)
+
+    def test_missed_entry_recovers_without_drawing_in_ready_state(self):
+        (self.root / "state").write_text("active")
+        result = self.run_runtime("--cycles", "2", MOCK_READY_STATES="1",
+                                  MOCK_MISSED_ENTRY="1")
+        self.assertNotIn("refresh --cached-display", self.trace())
+        self.assertEqual(self.trace().count("set rtc 525"), 4)
+        self.assertIn("cycles=2 successful=2", result.stdout)
+
+    def test_ready_event_while_active_is_ignored(self):
+        (self.root / "state").write_text("active")
+        result = self.run_runtime("--cycles", "1", expected=1)
+        self.assertIn("readyToSuspend ignored: state=active", result.stdout)
+        self.assertFalse(any(line.startswith("set ") for line in self.trace()))
 
     def test_invalid_arguments(self):
         self.run_runtime("--rtc-seconds", "0", expected=2)
