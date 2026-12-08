@@ -77,3 +77,34 @@ RUN-001B (2026-12-07 UTC): timestamped persistent listener delivered all observe
 RUN-001C (2026-12-07 UTC, device head `5c8e312`): cached display at 04:45:43, approximately nine seconds after screensaver entry; owner confirmed no native overwrite. Two RTC refreshes 195 seconds apart, HTTP 304 forced redraw then unchanged, tasks 13s and 9s. Three successful Wi-Fi shutdowns, original Wi-Fi restored and finite-cycle exit 0.
 
 RUN-002 (same device head): continuous runtime, two Dashboard sessions and three successful RTC cycles (12s, 13s, 10s); both entries drew cache, first scheduled refresh per session redrew and subsequent 304 skipped drawing. Both active transitions restored cmd=1/wifid=1. During the second session's initial shutdown, cmd=0/wifid=1 transitioned to cmd=0/wifid=0 on the next check without retry; original ready countdown restarted about 60s later, cause unverified. Subsequent wake interval 195s. SIGTERM in active mode exited 0 with no residual lipc-wait-event in process check and both Wi-Fi flags 1. Logs do not independently establish reading/touch UX, interrupting an in-flight render, airplane-mode entry/restore, long-duration reliability, or cancellation of an outstanding RTC alarm. Fixed interval remains approximate; no system power configuration changes are needed for this milestone.
+
+
+## Market-aware scheduling (Phase 3.4B, opt-in)
+
+The existing Pages publication gate remains unchanged (actual XNYS sessions, including early closes, through close + 30 minutes). On every enabled Kindle publication, `python -m scribe.schedule` independently stages `site/scribe/schedule.txt` using the existing `build.exchange_session` calendar. No extra Python dependency or exchange calendar on the Kindle.
+
+The ASCII file contains a versioned header (`v1 generated_epoch expiry_epoch`) and one pair of UTC epoch timestamps per NYSE session (first and last device refresh slots, inclusive). It covers the current Eastern date and the following 13 days; expiry is midnight Eastern after the last covered day. Device slots are spaced 600 seconds apart, from open + 10 minutes through close + 40 minutes. The ten-minute offset is a publication grace period, not a guarantee that CI/CDN has finished. Regular sessions: 09:40–16:40 ET; 13:00 early closes: 09:40–13:40 ET. Weekends and holidays have no slots.
+
+Install `runtime.sh`, `schedule.sh` and `refresh.sh` together in the same directory. Start as before, but use `sh runtime.sh --market-aware` (or add `--cycles N` for finite tests). The original no-argument fixed-interval mode and `--rtc-seconds` remain available; the latter cannot be combined with market-aware mode. The schedule cache lives in the same state directory as the PNG. Optional `SCRIBE_SCHEDULE_URL` overrides the HTTPS schedule URL; use a separate state directory and matching schedule when overriding the image URL for experiments.
+
+The runtime selects the next strictly future slot from the cached schedule. At each ready event, it computes the relative RTC request from the absolute target, with a provisional +10s correction for observed native RTC timing, a 120s minimum and a 3600s cap. Earlier RTC wakes are offline checkpoints: no Wi-Fi enable, HTTP request or image redraw, and no cycle count increment. A due wake (15s early tolerance) runs the normal image refresh and also attempts to fetch the small schedule file (10s timeout). Valid schedule files replace the cache atomically; missing/malformed/expired downloads leave the old file untouched. Once all slots pass, the device checks again at expiry. If no valid schedule is available, the device falls back to roughly ten-minute refresh attempts until the schedule can be retrieved. This intentionally favors recovery over reproducing the NYSE calendar on the Kindle; it can poll overnight during a prolonged outage.
+
+An already cached valid schedule permits offline operation between sessions, including weekends. There can still be native/hourly checkpoint wakes: this is **not** a guarantee of a single uninterrupted multi-day suspend. SCH-001 verified a 3600-second custom RTC request on the physical Scribe; longer requests remain untested. The actual device can wake earlier, and the runtime will re-arm at the next ready event. Normal runtime entry still draws the local cached image; it does not do a catch-up network fetch for missed market slots when the user was reading. Long publisher failures or a failed last download can leave an older image visible until the next scheduled refresh. No calendar file is required for the fixed-interval mode.
+
+Host tests cover the existing calendar (weekends, Thanksgiving, early close, year boundary and DST), schedule parsing, RTC math, early-wake gating and the opt-in runtime path. SCH-001 verified the opt-in scheduling mode with a synthetic schedule. Live publication and valid remote schedule replacement still require post-merge verification; fixed mode remains available. Live schedule URL becomes available after enabled main-branch publication. No change to renderer, financial metrics, E1001 gating, native powerd configuration or startup installation.
+
+### SCH-001 — Physical scheduling acceptance
+
+2026-12-07 UTC, device code head `f49028b`, isolated state directory, synthetic first slot 1796625626 (06:40:26 UTC).
+
+| Event | UTC | Observation |
+| --- | --- | --- |
+| ScreenSaver entry / cached draw | 05:30:44 / 05:30:53 | FBInk exit 0 |
+| First suspend / wake | 05:32:19 / 06:31:59 | 3600s request, LIPC reported 3579s suspended |
+| Early checkpoint | 06:31:59 | skipped network and render, no cycle counted |
+| Final ready event | 06:33:24 | recomputed request 432s |
+| Second suspend / due wake | 06:33:33 / 06:40:26 | LIPC reported 412s suspended |
+| Refresh | 06:40:26–06:40:39 | Wi-Fi ready in 7s, HTTP 200, new PNG displayed and cached, schedule endpoint HTTP 404, local schedule retained |
+| Stop | 06:40:40 | original Wi-Fi flags restored to 1/1, cycles=1 successful=1 exit=0 |
+
+The local timestamped LIPC wake event was 01:40:26.228337 EST, about 0.23s after the target according to the device clock. This single observation is not a hardware timing guarantee. No kernel trace or radio-current measurement was supplied for this run; suspend durations and early-wake network behavior are supported by runtime/LIPC logs. The schedule HTTP 404 was expected because the new endpoint was not yet published. Live schedule download and replacement must be checked after deployment. Keep the tested 3600s cap until power measurements justify longer requests. Off-hours checkpoint wakes are not eliminated; only network refreshes are skipped with a valid schedule.

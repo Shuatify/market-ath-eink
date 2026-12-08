@@ -10,21 +10,31 @@ REFRESH=${SCRIBE_REFRESH:-$(dirname "$0")/refresh.sh}
 GATEWAY=${SCRIBE_GATEWAY:-192.168.50.1}
 INTERVAL=525
 MAX_CYCLES=0
+MARKET_AWARE=0
+FIXED_INTERVAL_SET=0
+next_refresh=0
 
 usage() {
-    echo "Usage: $0 [--cycles N] [--rtc-seconds N]" >&2
+    echo "Usage: $0 [--cycles N] [--rtc-seconds N | --market-aware]" >&2
     exit 2
 }
 while [ "$#" -gt 0 ]; do
+    if [ "$1" = --market-aware ]; then
+        MARKET_AWARE=1
+        shift
+        continue
+    fi
     [ "$#" -ge 2 ] || usage
     case "$2" in ''|*[!0-9]*|0*) usage ;; esac
     case "$1" in
         --cycles) [ "$2" -le 1000 ] 2>/dev/null || usage; MAX_CYCLES=$2 ;;
-        --rtc-seconds) [ "$2" -ge 120 ] 2>/dev/null && [ "$2" -le 525 ] || usage; INTERVAL=$2 ;;
+        --rtc-seconds) [ "$2" -ge 120 ] 2>/dev/null && [ "$2" -le 525 ] || usage; INTERVAL=$2; FIXED_INTERVAL_SET=1 ;;
         *) usage ;;
     esac
     shift 2
 done
+
+[ "$MARKET_AWARE:$FIXED_INTERVAL_SET" != 1:1 ] || usage
 
 log() { printf '%s %s\n' "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" "$*"; }
 fail() { log "ERROR $*" >&2; exit 1; }
@@ -37,6 +47,11 @@ is_dashboard_state() {
 }
 
 [ -r "$REFRESH" ] || fail "missing refresh client: $REFRESH"
+if [ "$MARKET_AWARE" -eq 1 ]; then
+    helper=$(dirname "$0")/schedule.sh
+    [ -r "$helper" ] || fail "missing schedule helper: $helper"
+    . "$helper"
+fi
 mkdir -p "$STATE_DIR" || fail "cannot create state directory"
 exec 8>"$STATE_DIR/runtime.lock" || fail "cannot open runtime lock"
 flock -n 8 || fail "runtime already running"
@@ -103,6 +118,7 @@ leave_dashboard() {
     armed=0
     scheduled_display_ready=0
     session=0
+    next_refresh=0
     restore_wifi || fail "could not restore Wi-Fi; use native UI"
     log "mode=active"
 }
@@ -131,6 +147,19 @@ refresh() {
     SCRIBE_STATE_DIR="$STATE_DIR" SCRIBE_REQUIRE_SCREENSAVER=1 sh "$REFRESH" "$@"
 }
 
+plan_market_wake() {
+    [ "$MARKET_AWARE" -eq 1 ] || return 0
+    now=$(date +%s)
+    if next_refresh=$(schedule_next "$SCHEDULE_FILE" "$((now + ${1:-0}))" 2>/dev/null); then
+        log "schedule=calendar next_refresh_epoch=$next_refresh"
+    else
+        # Prefer recovery to silently missing market updates if the cached
+        # calendar is absent or expired. A successful fetch ends fallback.
+        next_refresh=$((now + 600))
+        log "schedule=fallback next_refresh_epoch=$next_refresh"
+    fi
+}
+
 begin_session() {
     [ "$session" -eq 0 ] || return 0
     wifi_state || fail "cannot read original Wi-Fi settings"
@@ -142,6 +171,7 @@ begin_session() {
     armed=0
     scheduled_display_ready=0
     log "mode=dashboard"
+    plan_market_wake
 }
 
 enter_dashboard() {
@@ -184,6 +214,10 @@ scheduled_refresh() {
         log "not a verified RTC wakeup; skipping refresh"
         return 0
     fi
+    if [ "$MARKET_AWARE" -eq 1 ] && ! schedule_due "$next_refresh" "$(date +%s)"; then
+        log "schedule=early-wake next_refresh_epoch=$next_refresh; Wi-Fi remains off"
+        return 0
+    fi
     cycles=$((cycles + 1))
     started=$(date +%s)
     log "cycle=$cycles start"
@@ -202,14 +236,23 @@ scheduled_refresh() {
             scheduled_display_ready=1
             successful=$((successful + 1))
         fi
+        if [ "$MARKET_AWARE" -eq 1 ] && is_screensaver; then
+            if schedule_fetch; then
+                log "schedule cache updated"
+            else
+                log "schedule fetch failed; retaining cache"
+            fi
+        fi
     else
         log "network unavailable or user wakeup"
     fi
-    if ! is_screensaver; then leave_dashboard; return 0; fi
+    if ! is_dashboard_state; then leave_dashboard; return 0; fi
     if ! wifi_off; then
-        if ! is_screensaver; then leave_dashboard; return 0; fi
+        if ! is_dashboard_state; then leave_dashboard; return 0; fi
         fail "Wi-Fi disable failed"
     fi
+    # Do not select the same slot again after a wake within the early tolerance.
+    plan_market_wake 15
     log "cycle=$cycles end duration=$(( $(date +%s) - started ))s"
 }
 
@@ -222,7 +265,7 @@ lipc-wait-event -m -t "$POWERD" '*' 8>&- > "$work/events" &
 listener=$!
 exec 3<"$work/events" || fail "cannot open event stream"
 
-log "runtime started: pid=$$ rtc_request=$INTERVAL max_cycles=$MAX_CYCLES"
+log "runtime started: pid=$$ rtc_request=$INTERVAL max_cycles=$MAX_CYCLES market_aware=$MARKET_AWARE"
 if is_screensaver; then enter_dashboard; fi
 
 while IFS= read -r line <&3; do
@@ -257,9 +300,13 @@ while IFS= read -r line <&3; do
                 fi
             fi
             is_dashboard_state || { leave_dashboard; continue; }
-            lipc-set-prop -i "$POWERD" rtcWakeup "$INTERVAL" || fail "RTC arm failed"
+            request=$INTERVAL
+            if [ "$MARKET_AWARE" -eq 1 ]; then
+                request=$(schedule_rtc_request "$next_refresh" "$(date +%s)") || fail "RTC planning failed"
+            fi
+            lipc-set-prop -i "$POWERD" rtcWakeup "$request" || fail "RTC arm failed"
             armed=1
-            log "RTC armed: ${INTERVAL}s"
+            log "RTC armed: ${request}s"
             ;;
         wakeupFromSuspend)
             scheduled_refresh

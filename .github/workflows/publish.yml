@@ -100,6 +100,10 @@ jobs:
       - name: Report Kindle publication failure
         if: steps.scribe_deps.outcome == 'failure' || steps.scribe.outcome == 'failure'
         run: echo "::warning::Kindle publication failed; E1001 deployment continues. The Kindle must retain its local last-good image."
+      - name: Generate Kindle refresh schedule (independent of PNG renderer)
+        if: steps.gate.outputs.should_publish == 'true' && github.ref == 'refs/heads/main' && vars.SCRIBE_PUBLICATION_ENABLED == 'true'
+        continue-on-error: true
+        run: python -m scribe.schedule
       - uses: actions/upload-pages-artifact@v4
         if: steps.gate.outputs.should_publish == 'true'
         with:

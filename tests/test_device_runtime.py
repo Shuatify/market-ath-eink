@@ -25,7 +25,11 @@ def read(key):
     return (root / key).read_text()
 
 def write(key, value):
-    (root / key).write_text(value)
+    # Readers must never see the temporary empty file from an in-place write.
+    target = root / key
+    tmp = root / (key + "." + str(os.getpid()) + ".tmp")
+    tmp.write_text(value)
+    tmp.replace(target)
 
 def wait_for(value, count=1):
     for _ in range(200):
@@ -33,6 +37,15 @@ def wait_for(value, count=1):
             return
         time.sleep(.025)
     raise RuntimeError("missing trace: " + value)
+
+def wait_for_log(value):
+    # Synchronize simulated firmware transitions with completed runtime work,
+    # not with an intermediate mock property write.
+    for _ in range(200):
+        if value in read("runtime.log"):
+            return
+        time.sleep(.025)
+    raise RuntimeError("missing runtime log: " + value)
 
 if name == "lipc-get-prop":
     service, prop = args
@@ -47,7 +60,24 @@ elif name == "lipc-set-prop":
     trace("set " + key + " " + value)
 elif name == "lipc-wait-event":
     assert args == ["-m", "-t", "com.lab126.powerd", "*"]
-    if os.environ.get("MOCK_READY_STATES") == "1":
+    if os.environ.get("MOCK_MARKET") == "1":
+        wait_for("refresh --cached-display")
+        write("state", "readyToSuspend")
+        print("[01:00:00.000000] readyToSuspend 10", flush=True)
+        wait_for("set rtc 3600")
+        write("clock", "1800003590")
+        write("state", "screenSaver")
+        print("[02:00:00.000000] wakeupFromSuspend 3590", flush=True)
+        wait_for_log("schedule=early-wake")
+        write("clock", "1800003650")
+        write("state", "readyToSuspend")
+        print("[02:01:00.000000] readyToSuspend 10", flush=True)
+        wait_for("set rtc 360")
+        write("clock", "1800004000")
+        write("state", "screenSaver")
+        print("[02:07:00.000000] wakeupFromSuspend 350", flush=True)
+        wait_for("refresh --force-display")
+    elif os.environ.get("MOCK_READY_STATES") == "1":
         if os.environ.get("MOCK_MISSED_ENTRY") == "1":
             wait_for("get state")
         else:
@@ -60,7 +90,7 @@ elif name == "lipc-wait-event":
             wait_for("set rtc 525", i * 2 + 2)
             write("state", "screenSaver")
             print("[01:10:00.000000] wakeupFromSuspend 505", flush=True)
-            wait_for("set cmd 0", i + 2)
+            wait_for_log(f"cycle={i + 1} end duration=")
     elif os.environ.get("MOCK_REENTRY") == "1":
         wait_for("get state")
         write("state", "screenSaver")
@@ -69,7 +99,7 @@ elif name == "lipc-wait-event":
         wait_for("set rtc 525")
         write("state", "active")
         print("[01:02:00.000000] outOfScreenSaver 1", flush=True)
-        wait_for("set wifid 1")
+        wait_for_log("mode=active")
         write("state", "screenSaver")
         print("[01:03:00.000000] goingToScreenSaver 2", flush=True)
         print("[01:04:00.000000] readyToSuspend 10", flush=True)
@@ -83,6 +113,16 @@ elif name == "dmesg":
     print("PM: suspend exit")
 elif name == "ping":
     sys.exit(int(os.environ.get("MOCK_PING_RC", "0")))
+elif name == "date":
+    if args == ["+%s"]:
+        value = read("clock")
+        trace("clock " + value)
+        print(value)
+    else:
+        print("2027-01-15T00:00:00Z")
+elif name == "curl":
+    trace("schedule fetch")
+    Path(args[args.index("-o") + 1]).write_text(read("server-schedule"))
 elif name == "sleep":
     pass
 '''
@@ -123,9 +163,14 @@ class DeviceRuntimeTest(unittest.TestCase):
                                     "[01:20:00.000000] wakeupFromSuspend 505")
 
     def run_runtime(self, *args, expected=0, **overrides):
-        result = subprocess.run(["sh", str(SCRIPT), *args],
-                                env=dict(self.env, **overrides), text=True,
-                                capture_output=True, timeout=20)
+        # The mock event producer can observe completed runtime milestones
+        # without adding test hooks to the device script.
+        log_path = self.root / "runtime.log"
+        with log_path.open("w") as log:
+            result = subprocess.run(["sh", str(SCRIPT), *args],
+                                    env=dict(self.env, **overrides), text=True,
+                                    stdout=log, stderr=subprocess.PIPE, timeout=20)
+        result.stdout = log_path.read_text()
         self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
         return result
 
@@ -192,6 +237,29 @@ class DeviceRuntimeTest(unittest.TestCase):
         result = self.run_runtime("--cycles", "1", expected=1)
         self.assertIn("readyToSuspend ignored: state=active", result.stdout)
         self.assertFalse(any(line.startswith("set ") for line in self.trace()))
+
+    def test_market_aware_skips_early_wake_and_refreshes_at_target(self):
+        for name in ("date", "curl"):
+            path = self.root / name
+            path.write_text(FAKE)
+            path.chmod(0o755)
+        (self.root / "clock").write_text("1800000000")
+        schedule = "v1 1800000000 1800086400\n1800004000 1800004600\n"
+        (self.root / "server-schedule").write_text(schedule)
+        state = self.root / "runtime"
+        state.mkdir()
+        (state / "schedule.txt").write_text(schedule)
+        result = self.run_runtime("--market-aware", "--cycles", "1", MOCK_MARKET="1")
+        self.assertIn("schedule=early-wake", result.stdout)
+        self.assertIn("cycles=1 successful=1", result.stdout)
+        self.assertEqual(self.trace().count("refresh --force-display"), 1)
+        self.assertEqual(self.trace().count("schedule fetch"), 1)
+        self.assertEqual(self.trace().count("set cmd 1"), 2)  # refresh and exit restore
+        self.assertIn("next_refresh_epoch=1800004600", result.stdout)
+
+    def test_market_aware_and_fixed_interval_are_exclusive(self):
+        self.run_runtime("--market-aware", "--rtc-seconds", "120", expected=2)
+        self.assertEqual(self.trace(), [])
 
     def test_invalid_arguments(self):
         self.run_runtime("--rtc-seconds", "0", expected=2)
