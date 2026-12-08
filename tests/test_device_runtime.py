@@ -25,7 +25,11 @@ def read(key):
     return (root / key).read_text()
 
 def write(key, value):
-    (root / key).write_text(value)
+    # Readers must never see the temporary empty file from an in-place write.
+    target = root / key
+    tmp = root / (key + "." + str(os.getpid()) + ".tmp")
+    tmp.write_text(value)
+    tmp.replace(target)
 
 def wait_for(value, count=1):
     for _ in range(200):
@@ -33,6 +37,15 @@ def wait_for(value, count=1):
             return
         time.sleep(.025)
     raise RuntimeError("missing trace: " + value)
+
+def wait_for_log(value):
+    # Synchronize simulated firmware transitions with completed runtime work,
+    # not with an intermediate mock property write.
+    for _ in range(200):
+        if value in read("runtime.log"):
+            return
+        time.sleep(.025)
+    raise RuntimeError("missing runtime log: " + value)
 
 if name == "lipc-get-prop":
     service, prop = args
@@ -55,7 +68,7 @@ elif name == "lipc-wait-event":
         write("clock", "1800003590")
         write("state", "screenSaver")
         print("[02:00:00.000000] wakeupFromSuspend 3590", flush=True)
-        wait_for("clock 1800003590")
+        wait_for_log("schedule=early-wake")
         write("clock", "1800003650")
         write("state", "readyToSuspend")
         print("[02:01:00.000000] readyToSuspend 10", flush=True)
@@ -77,7 +90,7 @@ elif name == "lipc-wait-event":
             wait_for("set rtc 525", i * 2 + 2)
             write("state", "screenSaver")
             print("[01:10:00.000000] wakeupFromSuspend 505", flush=True)
-            wait_for("set cmd 0", i + 2)
+            wait_for_log(f"cycle={i + 1} end duration=")
     elif os.environ.get("MOCK_REENTRY") == "1":
         wait_for("get state")
         write("state", "screenSaver")
@@ -86,7 +99,7 @@ elif name == "lipc-wait-event":
         wait_for("set rtc 525")
         write("state", "active")
         print("[01:02:00.000000] outOfScreenSaver 1", flush=True)
-        wait_for("set wifid 1")
+        wait_for_log("mode=active")
         write("state", "screenSaver")
         print("[01:03:00.000000] goingToScreenSaver 2", flush=True)
         print("[01:04:00.000000] readyToSuspend 10", flush=True)
@@ -150,9 +163,14 @@ class DeviceRuntimeTest(unittest.TestCase):
                                     "[01:20:00.000000] wakeupFromSuspend 505")
 
     def run_runtime(self, *args, expected=0, **overrides):
-        result = subprocess.run(["sh", str(SCRIPT), *args],
-                                env=dict(self.env, **overrides), text=True,
-                                capture_output=True, timeout=20)
+        # The mock event producer can observe completed runtime milestones
+        # without adding test hooks to the device script.
+        log_path = self.root / "runtime.log"
+        with log_path.open("w") as log:
+            result = subprocess.run(["sh", str(SCRIPT), *args],
+                                    env=dict(self.env, **overrides), text=True,
+                                    stdout=log, stderr=subprocess.PIPE, timeout=20)
+        result.stdout = log_path.read_text()
         self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
         return result
 
